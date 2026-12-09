@@ -109,6 +109,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Setup settings observers
         setupSettingsObservers()
 
+        // A screenless Mac gets exactly one action: launch the app. Install the
+        // loopback wake helper on that first launch so a later Super connect
+        // can bring the app back without any further Mac interaction.
+        if #available(macOS 13.0, *) {
+            do {
+                try WakeHelperManager.shared.install()
+                debugLog("Wake helper ready on port \(WakeHelperManager.shared.info().port)")
+            } catch {
+                debugLog("Wake helper install failed: \(error.localizedDescription)")
+            }
+        }
+
         // Check permissions. A blind auto-start must not raise a system modal
         // nobody can answer — the tablet will report the permission in health.
         Task {
@@ -167,6 +179,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
             showSettings()
+        }
+        // Super connect ends in `open -a`. That wakes a stopped app, but when
+        // the app is already running with a stopped server it only reopens the
+        // window. Start the server here too so both paths behave the same.
+        if settings.autoStartStreamingOnLaunch && !settings.isRunning {
+            debugLog("Reopen requested — starting server for Super connect")
+            Task { @MainActor in
+                await self.checkPermissions(requestPrompt: false)
+                await self.startServer(showPermissionPrompt: false)
+                self.storeMacStatusJSON(self.macStatusData())
+                self.streamingServer?.refreshMacStatusSnapshot()
+            }
         }
         return true
     }
@@ -843,9 +867,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             for serial in serials {
                 if StatusDetector.adbReverseConfigured(port: Int(port), serial: serial) {
                     debugLog("ADB reverse already configured for \(serial)")
-                    continue
+                } else {
+                    await Self.reverseWithRetry(adbPath: adbPath, serial: serial, port: port)
                 }
-                await Self.reverseWithRetry(adbPath: adbPath, serial: serial, port: port)
+
+                // The wake helper only listens on loopback. Its reverse rule is
+                // installed once per app launch and survives app quit, so the
+                // helper itself never has to spawn adb (which contended with
+                // these status probes and stalled server startup).
+                if #available(macOS 13.0, *) {
+                    let wakePort = WakeHelperManager.shared.info().port
+                    if !StatusDetector.adbReverseConfigured(port: wakePort, serial: serial) {
+                        await Self.reverseWithRetry(adbPath: adbPath, serial: serial, port: UInt16(wakePort))
+                    }
+                }
             }
         }.value
     }

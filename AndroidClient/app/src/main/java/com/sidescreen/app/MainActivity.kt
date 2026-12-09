@@ -105,6 +105,8 @@ class MainActivity : AppCompatActivity() {
     private var autoConnectInProgress = false
     /** Throttle the retry toast: a toast every 3 s would be worse than the flicker. */
     private var lastAutoFailureToastMs = 0L
+    /** Let the Super connect result stay visible instead of being buried by retry toasts. */
+    private var suppressAutoFailureToastUntilMs = 0L
 
     // Demo mode: plays a bundled clip so the app can be tried without a Mac
     private var demoPlayer: DemoPlayer? = null
@@ -673,6 +675,7 @@ class MainActivity : AppCompatActivity() {
     private fun notifyAutoConnectFailure(detail: String = "Mac server not ready — retrying…") {
         if (!autoConnectInProgress || isFinishing || isDestroyed) return
         val now = System.currentTimeMillis()
+        if (now < suppressAutoFailureToastUntilMs) return
         if (now - lastAutoFailureToastMs < 10_000) return
         lastAutoFailureToastMs = now
         runOnUiThread {
@@ -718,6 +721,8 @@ class MainActivity : AppCompatActivity() {
 
     /** One button for both states: running app with a stopped server, or app not running. */
     private fun superConnect(wake: MacStatusWire.WakeTarget?) {
+        suppressAutoFailureToastUntilMs = System.currentTimeMillis() + 20_000
+        updateStatus("Waiting for Mac server…")
         val client = streamClient
         if (client != null && isConnected) {
             client.sendStartServerCommand()

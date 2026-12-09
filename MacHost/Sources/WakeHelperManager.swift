@@ -74,8 +74,10 @@ final class WakeHelperManager {
 
         let token = try loadOrCreateToken()
         let appPath = Bundle.main.bundleURL.path
-        let adbPath = StatusDetector.adbExecutablePath() ?? "/usr/bin/env adb"
 
+        // No adb calls here. The app installs the wake-port reverse rule once
+        // at launch (it survives app quit), and a listener that spawns adb on
+        // every loop contended with the app's own status probes.
         let script = """
         use strict;
         use warnings;
@@ -83,12 +85,10 @@ final class WakeHelperManager {
 
         my $token = \(perlLiteral(token));
         my $app = \(perlLiteral(appPath));
-        my $adb = \(perlLiteral(adbPath));
         my $port = \(wakePort);
         my $expected = "KYML1 $token";
 
         while (1) {
-          system($adb, 'reverse', "tcp:$port", "tcp:$port");
           my $server = IO::Socket::INET->new(
             LocalAddr => '127.0.0.1',
             LocalPort => $port,
