@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - **HyperOS orientation reporting.** Tablet orientation now uses the live display aspect ratio instead of `Display.Mode.physicalWidth/Height`, which some HyperOS builds report in the current orientation.
+- **Settings window can be dragged again.** The full-window blur view was swallowing mouse-downs; it no longer intercepts hit-testing, and the top band is now a native drag handle.
 
 ---
 

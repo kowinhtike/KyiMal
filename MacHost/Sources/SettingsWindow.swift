@@ -133,8 +133,12 @@ struct SettingsView: View {
 
     var body: some View {
         ZStack {
+            // This NSVisualEffectView spans the whole window. Left hit-testable
+            // it swallows mouse-downs, so isMovableByWindowBackground never
+            // fires. Let clicks fall through to the window's content view.
             VisualEffectBlur(material: .sidebar, blendingMode: .behindWindow)
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
 
             VStack(spacing: 0) {
                 // Top band: who we are on the left, the page's name on the
@@ -158,6 +162,9 @@ struct SettingsView: View {
                     }
                     .padding(.horizontal, 20)
                     .frame(minWidth: Self.contentWidth, maxWidth: .infinity)
+                    // Native drag handle: the titlebar is transparent, so this
+                    // band is the reliable place to grab the window.
+                    .overlay(WindowDragHandle())
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .background(.ultraThinMaterial)
@@ -1418,6 +1425,23 @@ struct ConnectionModePicker: View {
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.82), value: selection)
         .fixedSize()
+    }
+}
+
+/// Invisible AppKit view that turns a SwiftUI region into a native window drag
+/// handle. Using performDrag keeps AppKit's normal window-moving behaviour
+/// (snapping, cursor, etc.) instead of reimplementing it with a DragGesture.
+struct WindowDragHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        WindowDragHandleView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private final class WindowDragHandleView: NSView {
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
     }
 }
 
