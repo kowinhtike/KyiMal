@@ -1,0 +1,50 @@
+import Foundation
+import XCTest
+@testable import SideScreen
+
+final class MacStatusReporterTests: XCTestCase {
+    func testSnapshotEncodesAllHealthSections() throws {
+        let snapshot = MacStatusReporter.Snapshot(
+            schema: MacStatusReporter.schemaVersion,
+            app: .init(name: "Kyi Mal", running: true, launchAtLogin: true),
+            permissions: .init(screenRecording: true, accessibility: false),
+            server: .init(
+                running: true,
+                listening: true,
+                port: 54321,
+                mode: "usb",
+                adbInstalled: true,
+                usbDeviceConnected: true,
+                adbReverseConfigured: true,
+                listeningAddress: "127.0.0.1"
+            ),
+            client: .init(connected: true, name: "Tablet", statusCapable: true, audioCapable: true),
+            display: .init(
+                created: true,
+                width: 1920,
+                height: 1200,
+                rotation: 0,
+                dynamicOrientation: true,
+                preset: "sharpText",
+                tabletAsMain: true
+            ),
+            pipeline: .init(captureMethod: "ScreenCaptureKit", fps: 60, bitrateMbps: 900, droppedFrames: 2),
+            audio: .init(mode: "tabletOnly", capturing: true, muted: false, outputMuted: true),
+            lastError: "last failure",
+            updatedAt: "2026-12-09T00:00:00Z"
+        )
+
+        let data = try JSONEncoder().encode(snapshot)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(json["schema"] as? Int, 1)
+        XCTAssertEqual((json["app"] as? [String: Any])?["name"] as? String, "Kyi Mal")
+        XCTAssertEqual((json["permissions"] as? [String: Any])?["accessibility"] as? Bool, false)
+        XCTAssertEqual((json["server"] as? [String: Any])?["port"] as? Int, 54321)
+        XCTAssertEqual((json["client"] as? [String: Any])?["statusCapable"] as? Bool, true)
+        XCTAssertEqual((json["display"] as? [String: Any])?["dynamicOrientation"] as? Bool, true)
+        XCTAssertEqual((json["pipeline"] as? [String: Any])?["droppedFrames"] as? Int, 2)
+        XCTAssertEqual((json["audio"] as? [String: Any])?["mode"] as? String, "tabletOnly")
+        XCTAssertEqual(json["lastError"] as? String, "last failure")
+    }
+}

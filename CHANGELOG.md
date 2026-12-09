@@ -17,8 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Persisted display layout.** Tablet-as-main, mirror/extend and arrangement are remembered per tablet and restored on every connect, including auto-start after login.
 - **Headless UX.** One-Tap Headless Setup configures login, auto-start and layout in one action. Android has an opt-in auto-connect on launch with retries.
 - **Audio output modes on the Mac.** Choose **Tablet only** (default), **Mac only**, or **Both**. Tablet only streams system audio and mutes the Mac speakers while an audio-capable tablet is connected; Mac only stops the audio capture stream entirely, so a screen-only session does no audio capture, conversion or packet sending; Both streams without muting the Mac. A separate ScreenCaptureKit stream is used, and microphone audio is never included.
+- **Mac health page on Android.** The settings dialog now has a **Mac** page showing app state, permissions, server/port/USB bridge, connected tablet, display shape, pipeline stats, audio state and the last error. A status-capable tablet opts in with wire type 22; the Mac sends JSON snapshots on type 23 every 3 seconds.
+- **One-command rescue setup.** The Mac page's **Apply rescue setup** button sends wire type 24. The Mac then enables auto-start at login, USB startup mode, tablet-as-main, follow-tablet position, touch, tablet-only audio and the 60 Hz / Medium / 1000 Mbps preset in one go, and restarts the stream once. All of it is saved to the active tablet's profile.
 
 ### Changed
+- **Blind-safe unattended start.** Auto-start and remote rescue no longer raise the Mac's Start Server or permission dialogs; failures are reported through the Android health page instead of waiting for a click on a screenless Mac.
 - **Simpler settings layout.** The Connection tab is gone; its port and wireless pairing settings now sit at the bottom of General under a short Connection label.
 - **Lower streamed audio latency.** The Android AudioTrack buffer was reduced from roughly 100 ms to about 20 ms, the PCM queue from 16 blocks to 3, and low-latency performance mode is enabled. TCP already runs with no-delay.
 - **Project identity.** The app is now Kyi Mal (ကြည့်မယ်), developed by Ko Win Htike. Upstream Side Screen remains credited under the MIT license.

@@ -61,6 +61,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: PreferencesManager
     private var videoDecoder: VideoDecoder? = null
     private var streamClient: StreamClient? = null
+    /** Settings dialog's Mac page; recreated whenever the dialog opens. */
+    private var macTabController: MacTabController? = null
     /** Created only when the Mac actually sends audio; stopped on disconnect. */
     private var audioPlayer: AudioPlayer? = null
 
@@ -681,6 +683,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Send the P0 rescue command only on a real configured stream. */
+    private fun sendHeadlessRescueCommand() {
+        val client = streamClient
+        if (client == null || !isConnected) {
+            android.widget.Toast
+                .makeText(this, "Connect to the Mac first", android.widget.Toast.LENGTH_SHORT)
+                .show()
+            return
+        }
+        client.sendHeadlessRescueCommand()
+        android.widget.Toast
+            .makeText(this, "Rescue setup sent to Mac", android.widget.Toast.LENGTH_SHORT)
+            .show()
+    }
+
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun setupDraggableOverlay() {
         binding.statusBar.setOnTouchListener { view, event ->
@@ -780,6 +797,14 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
         val view = dialog.findViewById<View>(android.R.id.content)
+        val macTab =
+            MacTabController(view) {
+                sendHeadlessRescueCommand()
+            }
+        macTabController = macTab
+        dialog.setOnDismissListener {
+            if (macTabController === macTab) macTabController = null
+        }
         val showStatsSwitch = view.findViewById<SwitchMaterial>(R.id.showStatsSwitch)
         val autoReconnectSwitch = view.findViewById<SwitchMaterial>(R.id.autoReconnectSwitch)
         val dynamicOrientationSwitch = view.findViewById<SwitchMaterial>(R.id.dynamicOrientationSwitch)
@@ -1397,6 +1422,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     stopPingTimer()
                     stopAudioPlayback()
+                    macTabController?.clear()
                     disableFullscreenMode()
                     resetOrientationToSensor()
                     binding.settingsPanel.visibility = View.VISIBLE
@@ -1428,6 +1454,7 @@ class MainActivity : AppCompatActivity() {
 
         streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
         streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
+        streamClient?.onMacStatusJson = { json -> macTabController?.update(json) }
 
         streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical, dynamic ->
             mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic")
@@ -1708,6 +1735,7 @@ class MainActivity : AppCompatActivity() {
                             // Stop ping timer
                             stopPingTimer()
                             stopAudioPlayback()
+                            macTabController?.clear()
 
                             // Exit fullscreen mode when disconnected
                             disableFullscreenMode()
@@ -1728,6 +1756,7 @@ class MainActivity : AppCompatActivity() {
 
                 streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
                 streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
+                streamClient?.onMacStatusJson = { json -> macTabController?.update(json) }
                 streamClient?.onConnectionFailed = { e ->
                     if (autoConnectInProgress) {
                         mainDiag("auto-connect retry — ${e.message ?: "connection failed"}")

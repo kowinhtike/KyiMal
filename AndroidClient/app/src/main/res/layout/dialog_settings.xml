@@ -35,7 +35,47 @@
             android:textSize="28sp"
             android:textStyle="bold"
             android:gravity="center"
-            android:layout_marginBottom="32dp" />
+            android:layout_marginBottom="20dp" />
+
+        <!-- Settings pages: the local tablet, and the Mac health/rescue page -->
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/macPageToggle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="24dp"
+            app:singleSelection="true"
+            app:selectionRequired="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/macTabThisDevice"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:text="This device"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                app:cornerRadius="12dp"
+                app:strokeColor="#4CAF50" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/macTabMac"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:text="Mac"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                app:cornerRadius="12dp"
+                app:strokeColor="#4CAF50" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <LinearLayout
+            android:id="@+id/thisDeviceContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
         <!-- Automatic connection group -->
         <TextView
@@ -483,6 +523,70 @@
             android:layout_marginTop="16dp"
             app:cornerRadius="16dp"
             app:backgroundTint="#4CAF50" />
+
+        </LinearLayout>
+
+        <!-- Mac health + one-command rescue, read from the streaming connection -->
+        <LinearLayout
+            android:id="@+id/macContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/macStatusSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Waiting for Mac health…"
+                android:textColor="#4CAF50"
+                android:textSize="17sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="12dp" />
+
+            <TextView
+                android:id="@+id/macStatusDetails"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Connect to the Mac, then open this page. Health updates every 3 seconds while connected."
+                android:textColor="#CCCCCC"
+                android:textSize="13sp"
+                android:lineSpacingExtra="4dp"
+                android:background="@drawable/settings_item_bg"
+                android:padding="16dp"
+                android:layout_marginBottom="16dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/macRefreshButton"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="Refresh health"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:layout_marginBottom="10dp"
+                app:cornerRadius="14dp"
+                app:strokeColor="#4CAF50"
+                app:backgroundTint="#1A4CAF50" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/macRescueButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:text="Apply rescue setup"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                app:cornerRadius="16dp"
+                app:backgroundTint="#4CAF50" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Sets the Mac to auto-start in USB mode, follow tablet position, keep touch on, use tablet-only sound, and apply Sharp text (60 Hz · Medium · 1000 Mbps). No clicking on the Mac required."
+                android:textColor="#888888"
+                android:textSize="12sp"
+                android:layout_marginTop="10dp" />
+        </LinearLayout>
 
     </LinearLayout>
     </ScrollView>

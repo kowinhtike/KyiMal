@@ -52,6 +52,17 @@ private enum WireMessage {
     /// Server→client: 4-byte big-endian size, 8-byte big-endian nanosecond
     /// timestamp, then interleaved Int16 stereo PCM at 48 kHz.
     static let audioFrame: UInt8 = 21
+    /// Client→server, payload-free opt-in: "I can show a Mac health snapshot".
+    /// Snapshots are sent ONLY to clients that sent this, because old clients
+    /// disconnect on unknown server message types.
+    static let clientSupportsMacStatus: UInt8 = 22
+    /// Server→client: 4-byte big-endian size then UTF-8 JSON. Sent only to
+    /// clients that advertised type 22 (once on opt-in, then every 3 s).
+    static let macStatusSnapshot: UInt8 = 23
+    /// Client→server: high-bit-encoded ASCII JSON command, e.g.
+    /// `{"cmd":"headless_rescue","v":1}`. High-bit bytes let old hosts skip
+    /// the payload harmlessly, like types 11/14/18.
+    static let applyHeadlessPreset: UInt8 = 24
 }
 
 private extension String {
@@ -249,7 +260,8 @@ class StreamingServer {
     private let networkQueue = DispatchQueue(label: "networkQueue", qos: .userInteractive)
     private var bytesSent: UInt64 = 0
     private var frameCount: UInt64 = 0
-    private var droppedFrames: UInt64 = 0
+    /// Read-only for the Mac health snapshot. Reset once per stats window.
+    private(set) var droppedFrames: UInt64 = 0
     private var lastStatsTime = DispatchTime.now()
     private var displayWidth = 1920
     private var displayHeight = 1080
@@ -279,6 +291,23 @@ class StreamingServer {
     /// True only while an audio-capable client is connected. Used when audio
     /// capture starts after the client has already opted in.
     var isAudioClientConnected: Bool { clientSupportsAudio && connectionReady && !isStopped }
+    /// Set when the client opts in via type 22. Gates type 23 snapshots.
+    private var clientWantsMacStatus = false
+    /// Supplies a fresh JSON snapshot. Called on `networkQueue`; the owner must
+    /// hop to the main actor internally because settings are @Published.
+    var macStatusJSON: (() -> Data?)?
+    /// Fired when a type 24 `headless_rescue` command arrives. The owner
+    /// applies the preset and restarts once; the protocol layer never changes
+    /// settings itself.
+    var onHeadlessRescueRequested: (() -> Void)?
+    /// Timer that keeps the tablet's health page live without polling from
+    /// Android (which would need a second connection the Mac cannot accept).
+    private var statusSnapshotTimer: DispatchSourceTimer?
+
+    /// True only while a status-capable client is connected.
+    var isStatusClientConnected: Bool { clientWantsMacStatus && connectionReady && !isStopped }
+    var isClientConnected: Bool { connectionReady && !isStopped }
+    var connectedClientName: String? { clientIdentity?.name.nilIfEmpty ?? handshakeDeviceName }
     /// Type 18 identity of the connected client, if it sent one.
     private var clientIdentity: DeviceIdentity?
     /// Name from the wireless auth handshake (nil over USB).
@@ -397,6 +426,7 @@ class StreamingServer {
         clientDecodeLimitTable = nil
         clientSupportsDesktopGeometry = false
         clearAudioClientState()
+        clearStatusClientState()
         clientIdentity = nil
         handshakeDeviceName = nil
         startupPrepared = false
@@ -414,10 +444,12 @@ class StreamingServer {
             case .failed(let error):
                 debugLog("Connection failed: \(error)")
                 self?.clearAudioClientState()
+                self?.clearStatusClientState()
                 self?.onClientDisconnected?()
             case .cancelled:
                 debugLog("Connection cancelled")
                 self?.clearAudioClientState()
+                self?.clearStatusClientState()
                 self?.onClientDisconnected?()
             default:
                 break
@@ -912,6 +944,40 @@ class StreamingServer {
                     onAudioClientChanged?(true)
                 }
 
+            case WireMessage.clientSupportsMacStatus:
+                consumeInputBytes(1)
+                if !clientWantsMacStatus {
+                    clientWantsMacStatus = true
+                    debugLog("Client can show Mac health snapshots")
+                    sendMacStatusSnapshot()
+                    startStatusSnapshots()
+                }
+
+            case WireMessage.applyHeadlessPreset:
+                // Type + high-bit ASCII JSON. Consume exactly the payload so a
+                // coalesced touch/ping message behind it stays aligned.
+                var consumed = 1
+                var payload: [UInt8] = []
+                while inputBuffer.count > consumed {
+                    let byte = inputByte(at: consumed)
+                    guard byte & 0x80 != 0 else { break }
+                    payload.append(byte & 0x7F)
+                    consumed += 1
+                }
+                guard consumed > 1 else {
+                    debugLog("Malformed headless command — ignoring")
+                    consumeInputBytes(1)
+                    continue
+                }
+                consumeInputBytes(consumed)
+                guard let json = String(bytes: payload, encoding: .utf8),
+                      json.contains("\"headless_rescue\"") else {
+                    debugLog("Unknown headless command — ignoring")
+                    continue
+                }
+                debugLog("Headless rescue command received from tablet")
+                onHeadlessRescueRequested?()
+
             case WireMessage.clientOrientationChanged:
                 // Type + one high-bit byte: 0x80 | (rotation / 90).
                 guard inputBuffer.count >= 2 else { return }
@@ -1043,6 +1109,50 @@ class StreamingServer {
         debugLog("Audio client gone — Mac output can be restored")
     }
 
+    /// Stop snapshots when the status-capable tablet goes away. The timer is
+    /// owned by the server, so a status page cannot keep waking a headless Mac
+    /// after disconnect.
+    private func clearStatusClientState() {
+        stopStatusSnapshots()
+        guard clientWantsMacStatus else { return }
+        clientWantsMacStatus = false
+        debugLog("Mac status client gone — health snapshots stopped")
+    }
+
+    private func startStatusSnapshots() {
+        guard statusSnapshotTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: networkQueue)
+        timer.schedule(deadline: .now() + .seconds(3), repeating: .seconds(3))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.clientWantsMacStatus, !self.isStopped else { return }
+            self.sendMacStatusSnapshot()
+        }
+        statusSnapshotTimer = timer
+        timer.resume()
+    }
+
+    private func stopStatusSnapshots() {
+        statusSnapshotTimer?.cancel()
+        statusSnapshotTimer = nil
+    }
+
+    /// Type 23: 4-byte big-endian JSON length + UTF-8 snapshot. Only sent to
+    /// the tablet that explicitly opted in with type 22.
+    func refreshMacStatusSnapshot() {
+        sendMacStatusSnapshot()
+    }
+
+    private func sendMacStatusSnapshot() {
+        guard clientWantsMacStatus, let connection, !isStopped,
+              let json = macStatusJSON?() else { return }
+
+        var packet = Data(capacity: json.count + 5)
+        packet.append(WireMessage.macStatusSnapshot)
+        appendFrameSize(json.count, to: &packet)
+        packet.append(json)
+        connection.send(content: packet, completion: .contentProcessed { _ in })
+    }
+
     /// Send one interleaved PCM block. Only called while the Mac's audio
     /// toggle is on AND the client opted in, so neither side does any work
     /// for screen-only sessions.
@@ -1124,6 +1234,7 @@ class StreamingServer {
         isStopped = true
         isReceiving = false
         clearAudioClientState()
+        clearStatusClientState()
 
         // Wait for pending operations before cancelling
         frameQueue.sync {}

@@ -35,6 +35,13 @@ final class SystemOutputMuter {
     private var isMuted = false
     private var isListening = false
 
+    /// Read-only view for the Mac health snapshot.
+    var isCurrentlyMuted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isMuted
+    }
+
     private init() {
         atexit {
             SystemOutputMuter.shared.restore()

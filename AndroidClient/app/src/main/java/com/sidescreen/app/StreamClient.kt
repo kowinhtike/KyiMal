@@ -59,6 +59,9 @@ class StreamClient(
     /** Invoked when the server confirms the stream codec (true = HEVC). */
     var onCodecSelected: ((Boolean) -> Unit)? = null
 
+    /** Raw type-23 JSON health snapshot, parsed by the Mac settings page. */
+    var onMacStatusJson: ((String) -> Unit)? = null
+
     /** Stream codec for sync-frame parsing. HEVC unless the server says otherwise. */
     @Volatile var streamCodecIsHevc = true
         private set
@@ -155,6 +158,7 @@ class StreamClient(
                 advertiseIdentity() // Likewise: the Mac picks this tablet's profile when type 8 lands
                 advertiseFrameMetadataSupport()
                 advertiseAudioSupport()
+                advertiseMacStatusSupport()
                 isConnected = true
                 lastKeyframeReceivedNs = 0L
                 synchronized(keyframeRequestLock) {
@@ -387,6 +391,7 @@ class StreamClient(
                 advertiseIdentity() // Likewise: the Mac picks this tablet's profile when type 8 lands
                 advertiseFrameMetadataSupport()
                 advertiseAudioSupport()
+                advertiseMacStatusSupport()
                 isConnected = true
                 diagLog("Wireless connected to $host:$port — waiting for display config")
                 receiveData()
@@ -430,6 +435,15 @@ class StreamClient(
             out.writeByte(MESSAGE_CLIENT_SUPPORTS_AUDIO)
             out.flush()
             diagLog("Advertised system-audio playback support")
+        }
+    }
+
+    /** Payload-free opt-in for Mac health snapshots (type 22). */
+    private fun advertiseMacStatusSupport() {
+        outputStream?.let { out ->
+            out.writeByte(MacStatusWire.CLIENT_SUPPORTS_MAC_STATUS)
+            out.flush()
+            diagLog("Advertised Mac health status support")
         }
     }
 
@@ -590,6 +604,17 @@ class StreamClient(
                             onAudioFrame?.invoke(pcm, timestampNs)
                         }
 
+                        MacStatusWire.MAC_STATUS_SNAPSHOT -> {
+                            val size = input.readInt()
+                            if (size <= 0 || size > 1_000_000) {
+                                Log.e(TAG, "Bad Mac status size: $size — disconnecting")
+                                break
+                            }
+                            val jsonBytes = ByteArray(size)
+                            input.readFully(jsonBytes)
+                            onMacStatusJson?.invoke(String(jsonBytes, Charsets.UTF_8))
+                        }
+
                         else -> {
                             Log.e(
                                 TAG,
@@ -701,6 +726,27 @@ class StreamClient(
                 }
                 diagLog("Reported tablet orientation: ${(steps and 0x03) * 90}°")
             } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Type 24: ask the Mac to install the one-command headless rescue setup.
+     * Only sent on a live, display-configured stream, so it cannot hit an old
+     * listener or a half-open `adb reverse` socket.
+     */
+    fun sendHeadlessRescueCommand() {
+        if (!isConnected || !displayConfigReceived) return
+        val packet = MacStatusWire.encodeHeadlessRescueCommand()
+        touchScope.launch {
+            try {
+                outputStream?.let { out ->
+                    out.write(packet)
+                    out.flush()
+                }
+                diagLog("Sent headless rescue command")
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not send headless rescue command", e)
             }
         }
     }

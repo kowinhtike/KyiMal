@@ -79,6 +79,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// item, auto-start racing a manual click) must not build a second virtual
     /// display / server. Main-actor confined.
     private var isStartingServer = false
+    /// Most recent failure a headless tablet should see in its health page.
+    /// Never shown as a modal when the Mac has no usable screen.
+    private var lastRuntimeError: String?
+    /// Latest health JSON, refreshed on the main actor every status tick.
+    /// The server reads this on its network queue, so it never has to cross
+    /// actors — important on a headless Mac where a blocked main thread would
+    /// freeze the only app the user can start.
+    private var cachedMacStatusJSON: Data?
+    private let statusCacheLock = NSLock()
     /// The effective refresh rate the running pipeline was built with — lets
     /// the refresh-rate observer skip restarts that would change nothing.
     private var lastAppliedRefreshRate: Int?
@@ -100,9 +109,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Setup settings observers
         setupSettingsObservers()
 
-        // Check permissions
+        // Check permissions. A blind auto-start must not raise a system modal
+        // nobody can answer — the tablet will report the permission in health.
         Task {
-            await checkPermissions()
+            let mayPrompt = !settings.autoStartStreamingOnLaunch
+            await checkPermissions(requestPrompt: mayPrompt)
         }
 
         // Periodic status refresh for the per-mode checklist (ADB / WiFi / Listening IP).
@@ -137,15 +148,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 // Nobody can click Retry on a display-less Mac. Give permission
                 // detection and the capture pipeline a few attempts to settle.
                 for attempt in 0..<4 {
-                    await self.checkPermissions()
+                    await self.checkPermissions(requestPrompt: false)
                     if self.settings.hasScreenRecordingPermission {
-                        await self.startServer()
+                        await self.startServer(showPermissionPrompt: false)
                         if self.settings.isRunning { break }
                     }
                     debugLog("Auto-start attempt \(attempt + 1) did not come up")
                     if attempt < 3 { try? await Task.sleep(nanoseconds: 5_000_000_000) }
                 }
                 if !self.settings.isRunning {
+                    self.lastRuntimeError = "Auto-start failed — check Screen Recording permission on the Mac"
                     debugLog("Auto-start failed after 4 attempts — check Screen Recording permission")
                 }
             }
@@ -214,6 +226,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+
+        storeMacStatusJSON(macStatusData())
     }
 
     @MainActor
@@ -302,7 +316,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settings.$connectionMode
             .dropFirst()
             .sink { [weak self] mode in
-                guard let self = self else { return }
+                guard let self = self, !self.isSwitchingProfile else { return }
                 Task { @MainActor in
                     await self.handleConnectionModeChange(to: mode)
                 }
@@ -333,7 +347,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .debounce(for: .seconds(1.2), scheduler: RunLoop.main)
             .sink { [weak self] _ in
-                guard let self = self else { return }
+                guard let self = self, !self.isSwitchingProfile else { return }
                 Task { @MainActor in
                     let effective = self.settings.effectiveRefreshRate
                     guard effective != self.lastAppliedRefreshRate else { return }
@@ -374,8 +388,89 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard self.settings.isRunning else { return }
             debugLog("\(reason) — restarting server to rebuild virtual display")
             self.stopServer()
-            await self.startServer()
+            await self.startServer(showPermissionPrompt: false)
         }
+    }
+
+    /// Build one JSON snapshot for the tablet's Mac page. Always called on
+    /// the main actor so @Published state is read from the right thread.
+    @MainActor
+    private func macStatusData() -> Data? {
+        var launchAtLogin = false
+        if #available(macOS 13.0, *) {
+            launchAtLogin = DaemonManager.shared.isEnabled
+        }
+        return MacStatusReporter.data(
+            settings: settings,
+            server: streamingServer,
+            capture: screenCapture,
+            audioCapture: audioCapture,
+            launchAtLogin: launchAtLogin,
+            lastError: lastRuntimeError
+        )
+    }
+
+    private func storeMacStatusJSON(_ data: Data?) {
+        statusCacheLock.lock()
+        cachedMacStatusJSON = data
+        statusCacheLock.unlock()
+    }
+
+    private func currentMacStatusJSON() -> Data? {
+        statusCacheLock.lock()
+        defer { statusCacheLock.unlock() }
+        return cachedMacStatusJSON
+    }
+
+    /// One-command rescue setup requested from the tablet. This is the path a
+    /// screenless Mac needs: no dialog, no waiting for a click — write the
+    /// safe defaults, persist them for this tablet, install launch-at-login,
+    /// and bring the server up silently.
+    @MainActor
+    private func applyHeadlessRescuePreset() async {
+        debugLog("Applying headless rescue preset from tablet")
+        isSwitchingProfile = true
+        defer { isSwitchingProfile = false }
+
+        settings.connectionMode = .usb
+        settings.startupMode = .usb
+        settings.autoStartStreamingOnLaunch = true
+        settings.tabletAsMain = true
+        settings.rememberLayout = true
+        settings.dynamicOrientation = true
+        settings.touchEnabled = true
+        settings.audioOutputMode = .tabletOnly
+        settings.applyQuickPreset(.sharpText)
+
+        let profile = settings.profileSettings
+        if let key = activeProfileKey {
+            deviceProfileStore.updateSettings(profile, for: key)
+        } else if let key = deviceProfileStore.mostRecent()?.id {
+            deviceProfileStore.updateSettings(profile, for: key)
+        } else {
+            let key = DeviceProfileStore.fallbackKey(deviceName: nil) ?? "headless-rescue"
+            deviceProfileStore.save(
+                DeviceProfile(id: key, name: "Tablet", lastConnected: Date(), settings: profile)
+            )
+        }
+
+        do {
+            if #available(macOS 13.0, *) {
+                try DaemonManager.shared.enable()
+            }
+            lastRuntimeError = nil
+        } catch {
+            lastRuntimeError = "Launch at Login: \(error.localizedDescription)"
+            debugLog("Headless rescue: could not enable Launch at Login — \(error.localizedDescription)")
+        }
+
+        if settings.isRunning {
+            restartRunningServer(reason: "Headless rescue preset applied")
+        } else {
+            await startServer(showPermissionPrompt: false)
+        }
+        storeMacStatusJSON(macStatusData())
+        streamingServer?.refreshMacStatusSnapshot()
     }
 
     /// Wire type 19 from the tablet: it was turned in the user's hand. The
@@ -526,7 +621,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func checkPermissions() async {
+    func checkPermissions(requestPrompt: Bool = true) async {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         debugLog("checkPermissions — macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)")
 
@@ -550,7 +645,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else {
             debugLog("Screen recording permission not granted yet")
-            CGRequestScreenCaptureAccess()
+            if requestPrompt {
+                CGRequestScreenCaptureAccess()
+            } else {
+                lastRuntimeError = "Screen Recording permission is not granted on the Mac"
+            }
         }
 
         // Check Accessibility permission (required for touch/mouse injection)
@@ -676,7 +775,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func startServer() async {
+    func startServer(showPermissionPrompt: Bool = true) async {
         let canStart = await MainActor.run { () -> Bool in
             guard !isStartingServer, !settings.isRunning else { return false }
             isStartingServer = true
@@ -692,7 +791,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         debugLog("🚀 startServer() invoked. Check permission: \(settings.hasScreenRecordingPermission)")
         guard settings.hasScreenRecordingPermission else {
             debugLog("❌ startServer aborted: Missing Screen Recording permission")
-            await showPermissionAlert()
+            lastRuntimeError = "Screen Recording permission is not granted on the Mac"
+            if showPermissionPrompt {
+                await showPermissionAlert()
+            }
             return
         }
 
@@ -766,6 +868,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     )
                 }
             }
+            // Health snapshots are refreshed on the main actor every status
+            // tick; the server simply forwards the last cached JSON to the
+            // opt-in tablet without crossing actors.
+            streamingServer?.macStatusJSON = { [weak self] in
+                self?.currentMacStatusJSON()
+            }
+            streamingServer?.onHeadlessRescueRequested = { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.applyHeadlessRescuePreset()
+                }
+            }
             // Runs synchronously on the server's network queue BEFORE the
             // display config is sent, so the config below carries the right
             // dimensions for the negotiated codec.
@@ -835,17 +949,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             await MainActor.run {
                 settings.isRunning = true
+                storeMacStatusJSON(macStatusData())
+                lastRuntimeError = nil
             }
 
             print("✅ Server started on port \(settings.port)")
         } catch {
             print("❌ Failed to start: \(error)")
+            let message = error.localizedDescription
             await MainActor.run {
+                self.lastRuntimeError = message
                 self.tearDownServerResources(saveLayout: false)
+                guard showPermissionPrompt else { return }
 
                 let alert = NSAlert()
                 alert.messageText = "Failed to Start Server"
-                alert.informativeText = error.localizedDescription
+                alert.informativeText = message
                 alert.alertStyle = .critical
                 alert.runModal()
             }

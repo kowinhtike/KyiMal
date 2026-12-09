@@ -54,7 +54,7 @@ It creates a true virtual display on macOS — drag windows onto the tablet like
 - **Touch input** — taps, scrolling, drag, long-press and two-finger gestures work on the virtual display.
 - **HiDPI (Retina)** — render at 2× for sharp text on high-resolution tablets.
 - **Gaming Boost** — 120 Hz, 1000 Mbps and ultra-low latency encoding.
-- **Headless / portable Mac** — launch at login and auto-start the server, then use the tablet as the only screen.
+- **Headless / portable Mac** — launch at login and auto-start the server, then use the tablet as the only screen. The Android **Mac** page reports health and applies a rescue preset without clicking on the Mac.
 - **Per-tablet memory** — resolution, layout, orientation, connection mode and settings are restored on reconnect.
 
 <p align="right"><a href="#readme-top">↑ Back to top</a></p>
@@ -119,6 +119,10 @@ Use 5 GHz WiFi when possible. To revoke a tablet, use **Reset Token (forget all)
 ### Follow tablet position
 
 Turn on **Follow tablet position** in Mac Settings → Display and in the Android settings switch. When you rotate the tablet, the Mac changes the virtual display between landscape and portrait and the stream comes back automatically.
+
+### Screenless Mac rescue
+
+Once connected, open Android settings → **Mac**. The page shows the Mac's live health (permissions, server, USB bridge, stream, audio and last error). Tap **Apply rescue setup** to enable auto-start at login, USB startup, tablet-as-main, follow-tablet position, touch, tablet-only sound and the Sharp text preset in one command. The Mac restarts the stream once; after that, launching the app on the Mac is the only required action.
 
 ---
 
