@@ -345,7 +345,12 @@ class MacTabController(
 
             override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
                 super.getDropDownView(position, convertView, parent).apply {
-                    (this as? TextView)?.setTextColor(Color.WHITE)
+                    // Platform dropdown rows have a light background; white
+                    // text alone would disappear. Keep the popup dark too.
+                    (this as? TextView)?.apply {
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.rgb(28, 28, 28))
+                    }
                 }
         }.apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
