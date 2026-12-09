@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Local Mac builds use the Kyi Mal name.** DMGs are named `KyiMal-<version>-local.dmg` and `KyiMal-<version>-debug.dmg`. Bundle identifiers, Android package names, the QR scheme and service names are unchanged so existing settings and permissions carry over.
 
 ### Fixed
+- **Exact picture aspect with black letterboxing.** The Android video view is now constrained to the stream's exact width:height ratio instead of filling the whole screen. Some vendor decoders ignore MediaCodec's `SCALE_TO_FIT` and stretch the frame to the surface, which made icons and text taller than they should be. The extra space is now plain black background above and below (or left and right in portrait). The demo clip uses the same letterboxing, and touch coordinates continue to follow the visible picture.
 - **HyperOS orientation reporting.** Tablet orientation now uses the live display aspect ratio instead of `Display.Mode.physicalWidth/Height`, which some HyperOS builds report in the current orientation.
 - **Settings window can be dragged again.** The full-window blur view was swallowing mouse-downs; it no longer intercepts hit-testing, and the top band is now a native drag handle.
 - **Audio playback survives reconnects.** The Android AudioTrack is now released on its writer coroutine instead of the UI thread, avoiding “Unable to retrieve AudioTrack pointer” during disconnect/reconnect.

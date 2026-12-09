@@ -132,6 +132,8 @@ The saved layout includes every online display's position, keyed by its stable d
 
 `Extend beside Mac` makes the tablet a second desktop while the menu bar and Dock stay on the Mac. `Extend as main` moves the menu bar and Dock to the tablet — useful for a screenless MacBook. `Mirror a display` copies the chosen panel. The same three choices appear in Mac Settings → Display Layout and in the Android **Mac** editor; switching between the two Extend choices is applied live without a server restart.
 
+The tablet shows the stream at its exact aspect ratio. If the chosen Mac resolution does not match the tablet panel, the unused space is left black instead of stretching the picture. For a full-screen picture with no bars, choose a Mac resolution with the same ratio as the tablet (for example `1920x1200` on a 16:10 tablet).
+
 ### Screenless Mac rescue
 
 Once connected, open Android settings → **Mac**. The page shows the Mac's live health (permissions, server, USB bridge, stream, audio and last error). Tap **Apply rescue setup** to enable auto-start at login, USB startup, tablet-as-main, follow-tablet position, touch, tablet-only sound and the Sharp text preset in one command. The Mac restarts the stream once; after that, launching the app on the Mac is the only required action.

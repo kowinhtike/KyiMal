@@ -527,7 +527,7 @@ class MainActivity : AppCompatActivity() {
         applyRotation(0, false, false)
         // The clip is a real 16:10 extended display: letterbox it instead of stretching
         // UI text on phones (a real session sizes the Mac display to the tablet).
-        setSurfaceAspect("${DemoPlayer.WIDTH}:${DemoPlayer.HEIGHT}")
+        setVideoAspect(DemoPlayer.WIDTH, DemoPlayer.HEIGHT)
         updateResolutionOverlay()
         binding.resolutionText.append(" (demo)")
         binding.latencyText.text = "—"
@@ -561,7 +561,7 @@ class MainActivity : AppCompatActivity() {
         binding.settingsButton.visibility = View.GONE
         binding.statusBar.visibility = View.GONE
         binding.settingsPanel.visibility = View.VISIBLE
-        setSurfaceAspect(null)
+        clearVideoAspect()
         // Recreate the surface so the last demo frame doesn't linger behind the panel
         binding.surfaceView.visibility = View.GONE
         binding.surfaceView.post { binding.surfaceView.visibility = View.VISIBLE }
@@ -569,10 +569,34 @@ class MainActivity : AppCompatActivity() {
         resetOrientationToSensor()
     }
 
-    private fun setSurfaceAspect(ratio: String?) {
-        val params = binding.surfaceView.layoutParams as ConstraintLayout.LayoutParams
-        params.dimensionRatio = ratio
-        binding.surfaceView.layoutParams = params
+    /**
+     * Keep the video surface at the stream's exact width:height ratio. Some
+     * vendor decoders (HyperOS among them) ignore MediaCodec's SCALE_TO_FIT
+     * and stretch the picture to whatever size the SurfaceView happens to be,
+     * which makes icons taller than they are wide. Letterboxing the view
+     * itself keeps the frame square-pixel correct; the leftover ConstraintLayout
+     * space is the black window background. Both views are set because the
+     * TextureView replaces the SurfaceView while a flip is active.
+     */
+    private fun setVideoAspect(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        val ratio = "$width:$height"
+        for (view in listOf(binding.surfaceView, binding.textureView)) {
+            val params = view.layoutParams as? ConstraintLayout.LayoutParams ?: continue
+            if (params.dimensionRatio == ratio) continue
+            params.dimensionRatio = ratio
+            view.layoutParams = params
+        }
+        mainDiag("Video aspect set to $ratio")
+    }
+
+    private fun clearVideoAspect() {
+        for (view in listOf(binding.surfaceView, binding.textureView)) {
+            val params = view.layoutParams as? ConstraintLayout.LayoutParams ?: continue
+            if (params.dimensionRatio == null) continue
+            params.dimensionRatio = null
+            view.layoutParams = params
+        }
     }
 
     /** Plays the bundled recording of a real Mac + phone session, looping, full screen. */
@@ -1544,6 +1568,7 @@ class MainActivity : AppCompatActivity() {
             displayFlipVertical = flipVertical
             hostDynamicOrientation = dynamic && prefs.dynamicOrientation
             runOnUiThread {
+                setVideoAspect(width, height)
                 updateResolutionOverlay()
                 applyRotation(rotation, flipHorizontal, flipVertical, hostDynamicOrientation)
                 initializeDecoderForCurrentSurface()
@@ -1867,6 +1892,7 @@ class MainActivity : AppCompatActivity() {
                     hostDynamicOrientation = dynamic && prefs.dynamicOrientation
 
                     runOnUiThread {
+                        setVideoAspect(width, height)
                         updateResolutionOverlay()
                         applyRotation(rotation, flipHorizontal, flipVertical, hostDynamicOrientation)
                         initializeDecoderForCurrentSurface()
@@ -1922,6 +1948,7 @@ class MainActivity : AppCompatActivity() {
         displayFlipHorizontal = false
         displayFlipVertical = false
         runOnUiThread {
+            clearVideoAspect()
             binding.textureView.visibility = View.GONE
             applyTextureTransform()
         }
