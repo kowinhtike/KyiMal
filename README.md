@@ -54,7 +54,7 @@ It creates a true virtual display on macOS — drag windows onto the tablet like
 - **Touch input** — taps, scrolling, drag, long-press and two-finger gestures work on the virtual display.
 - **HiDPI (Retina)** — render at 2× for sharp text on high-resolution tablets.
 - **Gaming Boost** — 120 Hz, 1000 Mbps and ultra-low latency encoding.
-- **Headless / portable Mac** — fresh installs auto-start the server (Screen Recording is requested once on the first launch), and launch-at-login can be enabled with one command. Then use the tablet as the only screen. The Android **Mac** page reports health and applies a rescue preset without clicking on the Mac.
+- **Headless / portable Mac** — fresh installs register the login item and auto-start the server (Screen Recording is requested once on the first launch), so the app and stream come back after a reboot without touching the Mac. Then use the tablet as the only screen. The Android **Mac** page reports health and applies a rescue preset without clicking on the Mac.
 - **Per-tablet memory** — resolution, layout, orientation, connection mode and settings are restored on reconnect.
 
 <p align="right"><a href="#readme-top">↑ Back to top</a></p>

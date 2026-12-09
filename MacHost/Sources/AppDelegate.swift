@@ -121,6 +121,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        // A screenless Mac must survive a reboot with no tablet-side rescue.
+        // Register the login item once on the first launch; main-app login
+        // items via SMAppService are silent. Existing user choices are kept.
+        if #available(macOS 13.0, *) {
+            let loginKey = "SideScreen_didConfigureLoginItem"
+            if UserDefaults.standard.object(forKey: loginKey) as? Bool != true {
+                UserDefaults.standard.set(true, forKey: loginKey)
+                do {
+                    try DaemonManager.shared.enable()
+                    debugLog("Login item enabled on first launch: \(DaemonManager.shared.isEnabled)")
+                } catch {
+                    debugLog("Could not enable login item on first launch: \(error.localizedDescription)")
+                    if lastRuntimeError == nil {
+                        lastRuntimeError = "Could not enable Launch at Login on the Mac"
+                    }
+                }
+            }
+        }
+
         // Check permissions. A blind auto-start must not raise a system modal
         // nobody can answer — the tablet will report the permission in health.
         Task {
