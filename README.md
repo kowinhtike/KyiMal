@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="resources/logo/sidescreen-icon.png" alt="Kyi Mal" width="128"/>
+<img src="resources/logo/kyimal-icon.png" alt="Kyi Mal" width="128"/>
 
 <h1>Kyi Mal (ကြည့်မယ်)</h1>
 

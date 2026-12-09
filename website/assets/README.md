@@ -1,41 +1,26 @@
 # Website Assets
 
-Assets cho Kyi Mal landing page.
+Assets for the Kyi Mal landing page.
 
 ---
 
-## Files cần có
+## Files
 
-| File | Kích thước | Nguồn |
-|------|------------|-------|
-| `icon.png` | 128x128 | Copy từ `resources/logo/sidescreen-icon.png` và resize |
-| `hero-screenshot.png` | 1920x1080 | Copy từ `resources/screenshots/hero.png` |
-| `favicon.ico` | 32x32 | Generate từ icon.png |
+| File | Size | Source |
+|---|---|---|
+| `main_logo.webp` | 256×256 | From `resources/logo/kyimal-icon.png` |
+| `favicon.png` | 64×64 | From `resources/logo/kyimal-icon.png` |
+| `hero-screenshot.webp` | 1200×1200 | From `resources/screenshots/hero_screenshot.jpeg` |
+
+All visual assets use the Kyi Mal icon supplied for this project.
 
 ---
 
-## Cách tạo favicon
+## Regenerate the icons
 
-**Online tool:**
-1. Đi tới [favicon.io](https://favicon.io/favicon-converter/)
-2. Upload `icon.png`
-3. Download và đặt vào thư mục này
-
-**Hoặc dùng ImageMagick:**
 ```bash
-convert icon.png -resize 32x32 favicon.ico
+sips -z 256 256 resources/logo/kyimal-icon.png --out website/assets/main_logo.webp
+sips -z 64 64 resources/logo/kyimal-icon.png --out website/assets/favicon.png
 ```
 
----
-
-## Sau khi có đủ assets
-
-Update `website/index.html`:
-```html
-<link rel="icon" href="./assets/icon.png">
-```
-
-Thay placeholder image:
-```html
-<img src="./assets/hero-screenshot.png" alt="Kyi Mal Demo">
-```
+`website/index.html` already references `./assets/main_logo.webp` and `./assets/favicon.png`.

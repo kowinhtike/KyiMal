@@ -8,9 +8,9 @@ This guide describes how to capture each screenshot used in the README. Placehol
 
 | | |
 |---|---|
-| **File** | `resources/logo/sidescreen-icon.png` |
-| **Size** | 128 x 128 px |
-| **Format** | PNG (transparent background preferred) |
+| **File** | `resources/logo/kyimal-icon.png` |
+| **Size** | 1024 x 1024 px |
+| **Format** | PNG (master icon source) |
 
 **What to capture:**
 - The Kyi Mal app icon at 128x128 resolution
@@ -21,11 +21,11 @@ This guide describes how to capture each screenshot used in the README. Placehol
 1. Open the app icon source file (e.g., in Figma, Sketch, or Preview)
 2. Export as PNG at 128x128
 3. Ensure transparency is preserved if the icon has rounded corners
-4. Save to `resources/logo/sidescreen-icon.png`
+4. Save to `resources/logo/kyimal-icon.png`
 
 **Tips:**
-- Use `sips -z 128 128 icon.png` on macOS to resize if needed
-- Keep the file under 50KB
+- Use `sips -z 128 128 kyimal-icon.png --out icon-128.png` on macOS if a smaller copy is needed
+- Master source is 1024×1024; generated sizes live in `MacHost/Resources/` and `AndroidClient/app/src/main/res/mipmap-*/`
 
 ---
 

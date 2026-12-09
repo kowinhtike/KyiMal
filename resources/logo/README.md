@@ -8,10 +8,8 @@ Hướng dẫn tạo logo cho Kyi Mal.
 
 | File | Kích thước | Format | Dùng ở đâu |
 |------|------------|--------|------------|
-| `sidescreen-icon.png` | 512x512 | PNG (transparent) | macOS app icon, Android icon |
-| `sidescreen-icon@2x.png` | 1024x1024 | PNG (transparent) | Retina displays |
-| `sidescreen-logo.svg` | Vector | SVG | Website, scalable usage |
-| `sidescreen-logo-dark.svg` | Vector | SVG | Dark mode variant |
+| `kyimal-icon.png` | 1024x1024 | PNG | Master icon source — macOS, Android, website, README |
+| `main_logo.png` | 512x512 | PNG | Website / docs logo |
 
 ---
 
@@ -104,9 +102,9 @@ Nếu muốn nhanh, dùng SF Symbols:
 ## Sau khi tạo xong
 
 1. Đặt files vào thư mục này
-2. Copy `sidescreen-icon.png` sang:
-   - `website/assets/icon.png` (resize 128x128)
-   - `MacHost/Resources/` (nếu cần)
-   - `AndroidClient/app/src/main/res/mipmap-xxxhdpi/` (resize theo density)
+2. Copy `kyimal-icon.png` sang:
+   - `website/assets/main_logo.webp` (256x256) và `website/assets/favicon.png` (64x64)
+   - `MacHost/Resources/AppIcon.iconset` → `AppIcon.icns`
+   - `AndroidClient/app/src/main/res/mipmap-*/` (48/72/96/144/192, cả `ic_launcher.png` và `ic_launcher_round.png`)
 
 3. Update paths trong README.md và website/index.html
