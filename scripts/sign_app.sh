@@ -1,14 +1,14 @@
 #!/bin/bash
-# Sign SideScreen.app for distribution. Sparkle's nested helpers are signed
+# Sign KyiMal.app for distribution. Sparkle's nested helpers are signed
 # first, then the framework, then the app — `codesign --deep` is deprecated
 # and does not get that order right.
 #
-#   scripts/sign_app.sh SideScreen.app "Developer ID Application: ..."   # hardened runtime + timestamp
-#   scripts/sign_app.sh SideScreen.app -                                  # ad-hoc (forks, local builds)
+#   scripts/sign_app.sh KyiMal.app "Developer ID Application: ..."   # hardened runtime + timestamp
+#   scripts/sign_app.sh KyiMal.app -                                  # ad-hoc (forks, local builds)
 set -euo pipefail
 
-APP="${1:?usage: sign_app.sh <SideScreen.app> <identity|->}"
-IDENTITY="${2:?usage: sign_app.sh <SideScreen.app> <identity|->}"
+APP="${1:?usage: sign_app.sh <KyiMal.app> <identity|->}"
+IDENTITY="${2:?usage: sign_app.sh <KyiMal.app> <identity|->}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENTITLEMENTS="$ROOT_DIR/MacHost/SideScreen.entitlements"
 
@@ -26,5 +26,12 @@ if [ -d "$SPARKLE" ]; then
   codesign "${FLAGS[@]}" --sign "$IDENTITY" "$SPARKLE"
 fi
 
-codesign "${FLAGS[@]}" --sign "$IDENTITY" --entitlements "$ENTITLEMENTS" "$APP"
+# Optional stable designated requirement (used by the debug variant so TCC
+# permissions survive binary changes). Unset = default cdhash-based identity.
+if [ "$IDENTITY" = "-" ] && [ -n "${SIDESCREEN_CODE_REQUIREMENT:-}" ]; then
+  codesign "${FLAGS[@]}" --sign "$IDENTITY" -r "=designated => $SIDESCREEN_CODE_REQUIREMENT" \
+    --entitlements "$ENTITLEMENTS" "$APP"
+else
+  codesign "${FLAGS[@]}" --sign "$IDENTITY" --entitlements "$ENTITLEMENTS" "$APP"
+fi
 codesign --verify --strict --verbose=2 "$APP"

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -38,15 +39,17 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import com.sidescreen.app.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.InetSocketAddress
 import java.net.Socket
 
 private fun mainDiag(msg: String) = DiagLog.log("MA", msg)
 
-private const val MAC_APP_URL = "https://sidescreen.dev"
-private const val REPORT_PROBLEM_URL = "https://github.com/tranvuongquocdat/SideScreen/issues/new/choose"
+private const val MAC_APP_URL = "https://github.com/kowinhtike/KyiMal"
+private const val REPORT_PROBLEM_URL = "https://github.com/kowinhtike/KyiMal/issues/new/choose"
 
 class MainActivity : AppCompatActivity() {
     private lateinit var wirelessController: WirelessTabController
@@ -75,6 +78,10 @@ class MainActivity : AppCompatActivity() {
     private var displayRotation = 0 // 0, 90, 180, 270 degrees
     private var displayFlipHorizontal = false
     private var displayFlipVertical = false
+    /** True when the Mac asked this tablet to follow its sensor (displayConfig flag bit 4). */
+    private var hostDynamicOrientation = false
+    /** Debounces configuration changes so a turn produces one restart, not a burst. */
+    private var orientationReportJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var pingJob: kotlinx.coroutines.Job? = null
 
@@ -90,6 +97,8 @@ class MainActivity : AppCompatActivity() {
     private val checklistHandler = Handler(Looper.getMainLooper())
     private var checklistRunnable: Runnable? = null
     private var isConnected = false // Track connection state to prevent checklist conflicts
+    private var autoConnectJob: Job? = null
+    private var autoConnectInProgress = false
 
     // Demo mode: plays a bundled clip so the app can be tried without a Mac
     private var demoPlayer: DemoPlayer? = null
@@ -137,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         startChecklistUpdates()
         setupModeToggle()
         setupWirelessController()
+        startAutoReconnectLoop()
     }
 
     private fun setupModeToggle() {
@@ -566,7 +576,60 @@ class MainActivity : AppCompatActivity() {
             ).show()
     }
 
+    /**
+     * All-in-one auto reconnect: connect as soon as the app opens, then keep
+     * checking every 3 seconds and reconnect whenever the link drops —
+     * USB cable replugged or Wi-Fi temporarily unavailable.
+     */
+    private fun startAutoReconnectLoop() {
+        autoConnectJob?.cancel()
+        autoConnectJob =
+            lifecycleScope.launch {
+                var firstAttempt = true
+                while (isActive && prefs.autoReconnect) {
+                    if (!firstAttempt) delay(3000)
+                    val showConnecting = firstAttempt
+                    firstAttempt = false
+
+                    if (!prefs.autoReconnect || isStreamingUi || isFinishing || isDestroyed) {
+                        continue
+                    }
+
+                    // Suppress per-attempt error dialogs while auto mode is on.
+                    autoConnectInProgress = true
+                    when (prefs.connectionMode) {
+                        ConnectionMode.WIRELESS -> {
+                            val entry = pairedHostStorage.load()
+                            if (entry != null) {
+                                if (showConnecting) wirelessController.showAutoConnecting(entry)
+                                connectWireless(
+                                    entry.host,
+                                    entry.port,
+                                    entry.token,
+                                    WirelessTabController.defaultDeviceName(this@MainActivity),
+                                    entry.macName,
+                                )
+                            }
+                        }
+                        ConnectionMode.USB -> {
+                            val port =
+                                binding.portInput.text
+                                    .toString()
+                                    .toIntOrNull() ?: 54321
+                            if (showConnecting) updateStatus("Connecting...")
+                            connect("127.0.0.1", port)
+                        }
+                    }
+                }
+                autoConnectInProgress = false
+            }
+    }
+
     private fun showError(message: String) {
+        if (autoConnectInProgress) {
+            mainDiag("auto-connect retry — suppressed: $message")
+            return
+        }
         runOnUiThread {
             // connect() fails on a background thread, often seconds after the user rotated
             // the tablet or left the app. By then this Activity is destroyed and Dialog.show()
@@ -695,6 +758,8 @@ class MainActivity : AppCompatActivity() {
 
         val view = dialog.findViewById<View>(android.R.id.content)
         val showStatsSwitch = view.findViewById<SwitchMaterial>(R.id.showStatsSwitch)
+        val autoReconnectSwitch = view.findViewById<SwitchMaterial>(R.id.autoReconnectSwitch)
+        val dynamicOrientationSwitch = view.findViewById<SwitchMaterial>(R.id.dynamicOrientationSwitch)
         val hideSettingsSwitch = view.findViewById<SwitchMaterial>(R.id.hideSettingsSwitch)
         val opacitySlider = view.findViewById<Slider>(R.id.opacitySlider)
         val opacityValue = view.findViewById<TextView>(R.id.opacityValue)
@@ -720,6 +785,8 @@ class MainActivity : AppCompatActivity() {
 
         // Load current settings
         showStatsSwitch.isChecked = prefs.showStatsOverlay
+        autoReconnectSwitch.isChecked = prefs.autoReconnect
+        dynamicOrientationSwitch.isChecked = prefs.dynamicOrientation
         hideSettingsSwitch.isChecked = prefs.hideSettingsButton
         opacitySlider.value = prefs.overlayOpacity
         opacityValue.text = "${(prefs.overlayOpacity * 100).toInt()}%"
@@ -755,6 +822,36 @@ class MainActivity : AppCompatActivity() {
         showStatsSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.showStatsOverlay = isChecked
             updateOverlayVisibility(isChecked)
+        }
+
+        autoReconnectSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.autoReconnect = isChecked
+            if (isChecked) {
+                startAutoReconnectLoop()
+            } else {
+                autoConnectJob?.cancel()
+                autoConnectInProgress = false
+            }
+        }
+
+        dynamicOrientationSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.dynamicOrientation = isChecked
+            if (isChecked) {
+                // Apply immediately if a stream is live; otherwise the flag
+                // is picked up from the next displayConfig after connecting.
+                hostDynamicOrientation = isConnected
+                if (isConnected) {
+                    applyRotation(displayRotation, displayFlipHorizontal, displayFlipVertical, true)
+                    reportCurrentOrientation(delayMs = 200)
+                } else {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                }
+            } else {
+                hostDynamicOrientation = false
+                if (isConnected) {
+                    applyRotation(displayRotation, displayFlipHorizontal, displayFlipVertical, false)
+                }
+            }
         }
 
         hideSettingsSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -1051,7 +1148,7 @@ class MainActivity : AppCompatActivity() {
         if (!CodecCapabilities.hasHevcDecoder && streamClient?.codecNegotiated != true) {
             mainDiag("AVC-only device but Mac did not negotiate codec — Mac app too old")
             runOnUiThread {
-                updateStatus("This device has no HEVC decoder. Update the SideScreen Mac app to enable H.264 support.")
+                updateStatus("This device has no HEVC decoder. Update the Kyi Mal Mac app to enable H.264 support.")
             }
         }
     }
@@ -1306,18 +1403,20 @@ class MainActivity : AppCompatActivity() {
 
         streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
 
-        streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical ->
-            mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical")
+        streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical, dynamic ->
+            mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic")
             warnIfAvcOnlyWithoutNegotiation()
             displayWidth = width
             displayHeight = height
             displayRotation = rotation
             displayFlipHorizontal = flipHorizontal
             displayFlipVertical = flipVertical
+            hostDynamicOrientation = dynamic && prefs.dynamicOrientation
             runOnUiThread {
                 updateResolutionOverlay()
-                applyRotation(rotation, flipHorizontal, flipVertical)
+                applyRotation(rotation, flipHorizontal, flipVertical, hostDynamicOrientation)
                 initializeDecoderForCurrentSurface()
+                if (hostDynamicOrientation) reportCurrentOrientation(delayMs = 250)
             }
             log("Display: ${width}x$height @ $rotation°")
         }
@@ -1414,7 +1513,7 @@ class MainActivity : AppCompatActivity() {
                                         "Code not accepted. Codes change after each use — " +
                                             "check the Mac for the current one."
                                     is StreamClient.PairingError.HostTooOld ->
-                                        "Update Side Screen on the Mac to use code pairing."
+                                        "Update Kyi Mal on the Mac to use code pairing."
                                 },
                             )
                         } catch (e: StreamClient.WirelessConnectError) {
@@ -1461,12 +1560,12 @@ class MainActivity : AppCompatActivity() {
                 // would otherwise run AFTER the receive loop exits, i.e. AFTER
                 // disconnect, incorrectly transitioning back to CONNECTED.
             } catch (e: StreamClient.WirelessConnectError) {
-                runOnUiThread {
+                if (!autoConnectInProgress) runOnUiThread {
                     wirelessController.onConnectError(e)
                 }
             } catch (e: Exception) {
                 log("Wireless connect failed: ${e.message}")
-                runOnUiThread {
+                if (!autoConnectInProgress) runOnUiThread {
                     wirelessController.onConnectError(StreamClient.WirelessConnectError.NetworkUnreachable)
                 }
             }
@@ -1575,19 +1674,21 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread { updateResolutionOverlay() }
                 }
 
-                streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical ->
-                    mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical")
+                streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical, dynamic ->
+                    mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic")
                     warnIfAvcOnlyWithoutNegotiation()
                     displayWidth = width
                     displayHeight = height
                     displayRotation = rotation
                     displayFlipHorizontal = flipHorizontal
                     displayFlipVertical = flipVertical
+                    hostDynamicOrientation = dynamic && prefs.dynamicOrientation
 
                     runOnUiThread {
                         updateResolutionOverlay()
-                        applyRotation(rotation, flipHorizontal, flipVertical)
+                        applyRotation(rotation, flipHorizontal, flipVertical, hostDynamicOrientation)
                         initializeDecoderForCurrentSurface()
+                        if (hostDynamicOrientation) reportCurrentOrientation(delayMs = 250)
                     }
                     log("Display: ${width}x$height @ $rotation°")
                 }
@@ -1604,7 +1705,7 @@ class MainActivity : AppCompatActivity() {
                 val errorMessage =
                     when {
                         e.message?.contains("ECONNREFUSED") == true -> {
-                            "Mac server is not running.\n\nPlease start Side Screen.app on your Mac first."
+                            "Mac server is not running.\n\nPlease start KyiMal.app on your Mac first."
                         }
 
                         e.message?.contains("Network is unreachable") == true -> {
@@ -1618,7 +1719,7 @@ class MainActivity : AppCompatActivity() {
 
                         else -> {
                             "Connection failed: ${e.message}\n\n" +
-                                "Try:\n• Start Side Screen.app on Mac\n" +
+                                "Try:\n• Start KyiMal.app on Mac\n" +
                                 "• Check USB connection\n• Run: adb reverse tcp:$port tcp:$port"
                         }
                     }
@@ -1630,6 +1731,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun disconnect() {
         stopPingTimer()
+        orientationReportJob?.cancel()
         streamClient?.disconnect()
         // Reset display config so next connect defers decoder init until config arrives
         displayWidth = 0
@@ -1745,13 +1847,21 @@ class MainActivity : AppCompatActivity() {
         rotation: Int,
         flipHorizontal: Boolean,
         flipVertical: Boolean,
+        dynamic: Boolean = false,
     ) {
+        // In dynamic mode the tablet is the sensor source: let the system
+        // rotate the activity and report it back (wire type 19). The Mac's
+        // rotation still shapes its virtual display but must not lock us here.
         requestedOrientation =
-            when (rotation) {
-                90 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-                else -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            if (dynamic) {
+                ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            } else {
+                when (rotation) {
+                    90 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    180 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                    270 -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                    else -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                }
             }
 
         binding.surfaceView.rotation = 0f
@@ -1765,7 +1875,7 @@ class MainActivity : AppCompatActivity() {
                 180 -> "Landscape (flipped)"
                 270 -> "Portrait (flipped)"
                 else -> "Landscape"
-            }}${if (flipHorizontal || flipVertical) " mirrored" else ""}",
+            }}${if (flipHorizontal || flipVertical) " mirrored" else ""}${if (dynamic) " · follows tablet" else ""}",
         )
     }
 
@@ -1781,6 +1891,42 @@ class MainActivity : AppCompatActivity() {
             centerY,
         )
         view.setTransform(matrix)
+    }
+
+    /**
+     * The activity keeps configChanges in the manifest, so a physical turn
+     * arrives here instead of recreating the stream. In dynamic mode report it
+     * to the Mac, debounced, so one turn becomes one server restart.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (hostDynamicOrientation && isConnected) {
+            reportCurrentOrientation(delayMs = 800)
+        }
+    }
+
+    /** Send the current physical shape to the Mac as 0/1/2/3 × 90°. */
+    private fun reportCurrentOrientation(delayMs: Long = 0) {
+        orientationReportJob?.cancel()
+        orientationReportJob =
+            lifecycleScope.launch {
+                if (delayMs > 0) delay(delayMs)
+                if (!isConnected || !hostDynamicOrientation) return@launch
+                val steps = currentMacRotation() / 90
+                mainDiag("Reporting physical orientation: ${steps * 90}°")
+                streamClient?.sendOrientation(steps)
+            }
+    }
+
+    /**
+     * The Mac only needs to know which side is long: 0/180 keep landscape,
+     * 90/270 swap to portrait. Use the live surface aspect, not the panel's
+     * reported "natural" size — HyperOS reports the current orientation there,
+     * which made a landscape tablet ask the Mac for a portrait display.
+     */
+    private fun currentMacRotation(): Int {
+        val metrics = resources.displayMetrics
+        return if (metrics.widthPixels >= metrics.heightPixels) 0 else 90
     }
 
     /**
@@ -1807,6 +1953,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         stopChecklistUpdates()
+        autoConnectJob?.cancel()
+        autoConnectInProgress = false
         cleanup()
     }
 

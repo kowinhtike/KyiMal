@@ -46,6 +46,24 @@ class PreferencesManager(
         set(value) = prefs.edit().putString("connection_mode", value.name).apply()
 
     /**
+     * All-in-one automatic connection: connect on app open and keep retrying
+     * every 3 seconds whenever the link drops (USB replug or Wi-Fi outage).
+     * Default ON.
+     */
+    var autoReconnect: Boolean
+        get() = prefs.getBoolean("auto_reconnect", true)
+        set(value) = prefs.edit().putBoolean("auto_reconnect", value).apply()
+
+    /**
+     * Follow the tablet's physical position: report stable orientation changes
+     * to the Mac so it reshapes the virtual display, restarts the server and
+     * lets auto-reconnect bring the stream back. Opt-in, default OFF.
+     */
+    var dynamicOrientation: Boolean
+        get() = prefs.getBoolean("dynamic_orientation", false)
+        set(value) = prefs.edit().putBoolean("dynamic_orientation", value).apply()
+
+    /**
      * Stable identity sent to the Mac (wire type 18) so the host can bring back this tablet's
      * settings every time. Random, generated once; survives reconnects and
      * reboots, resets only with a reinstall or clearing app data.

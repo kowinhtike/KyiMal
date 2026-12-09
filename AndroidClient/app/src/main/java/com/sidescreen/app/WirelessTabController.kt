@@ -121,9 +121,8 @@ class WirelessTabController(
      * Called when the Wireless tab becomes visible. Decides initial state based on
      * cached host + camera permission state.
      *
-     * No auto-connect: even when a cached pairing exists, the user must press
-     * the Reconnect button to actually start a connection. Auto-connect was
-     * confusing because it could run silently while the user toggled tabs.
+     * Tab switches never auto-connect (that used to surprise people). The
+     * deliberate opt-in at app launch lives in MainActivity.autoConnectOnLaunch.
      */
     fun show() {
         when {
@@ -136,6 +135,11 @@ class WirelessTabController(
                 transition(State.PAIRED_IDLE)
             }
         }
+    }
+
+    /** Show the connecting state for the opt-in automatic reconnect at launch. */
+    fun showAutoConnecting(entry: PairedHostStorage.Entry) {
+        showConnecting("Connecting to ${entry.macName}", "${entry.host}:${entry.port}")
     }
 
     fun onScanResult(url: String) {
@@ -171,7 +175,7 @@ class WirelessTabController(
                     if (cached != null) {
                         "No response from ${cached.macName} at ${cached.host}:${cached.port}.\n\n" +
                             "The Mac may have switched WiFi networks, changed its port, or is not " +
-                            "running. Open SideScreen on the Mac and scan the new QR to re-pair."
+                            "running. Open Kyi Mal on the Mac and scan the new QR to re-pair."
                     } else {
                         "No response from your Mac. Make sure both devices are on the same WiFi " +
                             "and the Mac app is running, then scan the QR again."

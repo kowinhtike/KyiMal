@@ -4,7 +4,8 @@ plugins {
 }
 
 val appVersion = rootProject.file("../VERSION").readText().trim()
-val versionParts = appVersion.split(".")
+val numericVersion = appVersion.substringBefore('-')
+val versionParts = numericVersion.split(".")
 // Google Play takes each version code once. When a version already uploaded there is
 // built again (1.2.0 was), raise this offset by one instead of renaming the version.
 // Never lower it: later versions must keep getting higher codes.

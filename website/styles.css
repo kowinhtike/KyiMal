@@ -1,5 +1,5 @@
 /* ========================================
-   Side Screen - Landing Page Styles
+   Kyi Mal - Landing Page Styles
    Lean, DockDoor-inspired layout
    ======================================== */
 
@@ -1477,7 +1477,7 @@ a:hover {
 }
 
 /* ========================================
-   PRO — Free vs Pro table
+   Feature comparison table
    ======================================== */
 :root {
     --pro-grad: linear-gradient(135deg, #5856D6 0%, #007AFF 100%);
@@ -1548,7 +1548,7 @@ a:hover {
 .plan-table .col-free,
 .plan-table .col-pro { width: 24%; text-align: center; }
 
-/* Pro column = one raised card running top to bottom */
+/* Highlighted column = one raised card running top to bottom */
 .plan-table .col-pro {
     background: var(--pro-soft);
     border-left: 1.5px solid var(--pro-ring);
@@ -1798,7 +1798,7 @@ a:hover {
     .plan-table tbody tr:last-child .col-pro { border-radius: 0 0 14px 14px; }
 }
 
-/* Pro as its own page: clear the fixed header, fill the screen */
+/* Standalone page: clear the fixed header, fill the screen */
 .pro-page {
     min-height: 100dvh;
     padding-top: 140px;
@@ -1839,7 +1839,7 @@ a:hover {
     .plan-deal { font-size: 0.68rem; margin-top: 8px; }
 }
 
-/* Light theme: the Pro column is a white card with the purple outline, not a grey-violet tint */
+/* Light theme: the highlighted column is a white card with the purple outline, not a grey-violet tint */
 html:not([data-theme="dark"]) .plan-table .col-pro { background: #FFFFFF; }
 
 /* Under the buy button: where people who already paid get the app */

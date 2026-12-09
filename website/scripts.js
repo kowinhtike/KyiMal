@@ -1,4 +1,4 @@
-// Side Screen Website JavaScript
+// Kyi Mal Website JavaScript
 
 // ==================== Theme Toggle (runs early to prevent flash) ====================
 (function() {
@@ -101,65 +101,6 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     animateOnScroll();
-
-    // ==================== Donation Modal ====================
-    const donationModal = document.getElementById('donation-modal');
-    const downloadBtns = document.querySelectorAll('.download-btn');
-    const closeModalBtn = donationModal?.querySelector('.modal-close');
-    const proceedToDownloadBtn = document.getElementById('proceed-to-download');
-    let downloadUrl = '';
-
-    const openModal = () => {
-        if (donationModal) {
-            donationModal.classList.add('active');
-            document.body.style.overflow = 'hidden';
-        }
-    };
-
-    const closeModal = () => {
-        if (donationModal) {
-            donationModal.classList.remove('active');
-            document.body.style.overflow = '';
-        }
-    };
-
-    downloadBtns.forEach(btn => {
-        btn.addEventListener('click', function(e) {
-            const href = this.getAttribute('href');
-            if (href && !href.startsWith('#') && donationModal) {
-                e.preventDefault();
-                downloadUrl = href;
-                openModal();
-            }
-        });
-    });
-
-    if (closeModalBtn) {
-        closeModalBtn.addEventListener('click', closeModal);
-    }
-
-    if (proceedToDownloadBtn) {
-        proceedToDownloadBtn.addEventListener('click', function() {
-            closeModal();
-            if (downloadUrl) {
-                window.location.href = downloadUrl;
-            }
-        });
-    }
-
-    if (donationModal) {
-        donationModal.addEventListener('click', function(e) {
-            if (e.target === this) {
-                closeModal();
-            }
-        });
-    }
-
-    document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape' && donationModal?.classList.contains('active')) {
-            closeModal();
-        }
-    });
 
     // ==================== Header Scroll Effect ====================
     const header = document.getElementById('header');

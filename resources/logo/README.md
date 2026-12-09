@@ -1,6 +1,6 @@
 # Logo & Icon Guide
 
-Hướng dẫn tạo logo cho Side Screen.
+Hướng dẫn tạo logo cho Kyi Mal.
 
 ---
 
@@ -78,7 +78,7 @@ Chữ S cách điệu với gradient
 - [Canva](https://canva.com) - Easy templates
 - [SF Symbols](https://developer.apple.com/sf-symbols/) - Apple icons
 
-### Pro:
+### Paid tools:
 - Sketch
 - Adobe Illustrator
 - Affinity Designer

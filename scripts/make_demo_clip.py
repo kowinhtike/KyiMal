@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Encode the looping clip played by the Android app's demo mode.
 
-The source is a screen recording of a real SideScreen extended display
+The source is a screen recording of a real Kyi Mal extended display
 (1680x1050, 16:10) captured on the Mac while connected, so the demo shows
 exactly what a user sees on the tablet. Record the extended display with e.g.
     ffmpeg -f avfoundation -capture_cursor 1 -framerate 30 -i "<screen>:none" -t 16 rec.mp4

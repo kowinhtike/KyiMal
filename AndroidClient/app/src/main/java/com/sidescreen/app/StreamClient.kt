@@ -33,7 +33,8 @@ class StreamClient(
     // receive timestamp, and whether the frame can restart HEVC decoding.
     var onFrameReceived: ((ByteArray, Int, Long, Boolean) -> Unit)? = null
     var onConnectionStatus: ((Boolean) -> Unit)? = null
-    var onDisplaySize: ((Int, Int, Int, Boolean, Boolean) -> Unit)? = null
+    /** width, height, rotation, flipH, flipV, dynamicOrientation. */
+    var onDisplaySize: ((Int, Int, Int, Boolean, Boolean, Boolean) -> Unit)? = null
 
     /** Logical desktop size behind the stream. Display only; never size the decoder from it. */
     var onDesktopSize: ((Int, Int) -> Unit)? = null
@@ -172,7 +173,7 @@ class StreamClient(
         object CodeRejected : PairingError("Pairing code not accepted")
 
         /** The Mac runs a version that predates code pairing. */
-        object HostTooOld : PairingError("Update Side Screen on the Mac to use code pairing")
+        object HostTooOld : PairingError("Update Kyi Mal on the Mac to use code pairing")
     }
 
     data class PairingSuccess(val token: ByteArray, val macName: String)
@@ -509,8 +510,9 @@ class StreamClient(
                             val flags = transform / 1000
                             val flipHorizontal = flags and 1 == 1
                             val flipVertical = flags and 2 == 2
-                            diagLog("Display config: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical")
-                            onDisplaySize?.invoke(width, height, rotation, flipHorizontal, flipVertical)
+                            val dynamicOrientation = flags and 4 == 4
+                            diagLog("Display config: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamicOrientation")
+                            onDisplaySize?.invoke(width, height, rotation, flipHorizontal, flipVertical, dynamicOrientation)
                         }
 
                         5 -> { // Pong response — measure round-trip latency
@@ -589,7 +591,6 @@ class StreamClient(
 
     // Callback for latency measurement (round-trip ping/pong)
     var onLatencyMeasured: ((Double) -> Unit)? = null
-
     /**
      * Ask the host to send an IDR/sync frame.
      *
@@ -626,6 +627,26 @@ class StreamClient(
                     out.write(byteArrayOf(MESSAGE_KEYFRAME_REQUEST.toByte(), flags.toByte()))
                     out.flush()
                 }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Type 19: tell the Mac the tablet was physically turned. [steps] is the
+     * rotation in 90° steps (0..3). The payload's high bit lets older hosts
+     * skip it byte-by-byte, like types 11/14/18.
+     */
+    fun sendOrientation(steps: Int) {
+        if (!isConnected) return
+        val payload = (0x80 or (steps and 0x03)).toByte()
+        touchScope.launch {
+            try {
+                outputStream?.let { out ->
+                    out.write(byteArrayOf(MESSAGE_CLIENT_ORIENTATION_CHANGED.toByte(), payload))
+                    out.flush()
+                }
+                diagLog("Reported tablet orientation: ${(steps and 0x03) * 90}°")
             } catch (_: Exception) {
             }
         }
@@ -790,6 +811,7 @@ class StreamClient(
         private const val MESSAGE_DESKTOP_GEOMETRY = 13
         private const val MESSAGE_CLIENT_DECODER_LIMIT_TABLE = 14
         private const val MESSAGE_CLIENT_IDENTITY = 18 // 15–17 reserved
+        private const val MESSAGE_CLIENT_ORIENTATION_CHANGED = 19
         private const val FRAME_FLAG_KEYFRAME = 1
         private const val KEYFRAME_REQUEST_FLAG_FORCE = 1
 

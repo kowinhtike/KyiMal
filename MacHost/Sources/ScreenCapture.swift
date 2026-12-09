@@ -30,7 +30,14 @@ class ScreenCapture {
     private var encoder: VideoEncoder?
     private var display: SCDisplay?
     private var virtualDisplayID: CGDirectDisplayID?
+    /// The display the pixels actually come from. Equal to `virtualDisplayID`
+    /// in extend mode; in mirror mode it is the master of the mirror set,
+    /// because ScreenCaptureKit only exposes the display macOS renders into.
+    private var captureDisplayID: CGDirectDisplayID?
     private var refreshRate: Int = 60
+
+    /// Display being captured right now (virtual, or its mirror master).
+    var capturedDisplayID: CGDirectDisplayID? { captureDisplayID ?? virtualDisplayID }
 
     // Thread-safe state for cross-thread access (frame output queue + main queue)
     private let stateLock = OSAllocatedUnfairLock(initialState: FrameMonitorState())
@@ -125,11 +132,11 @@ class ScreenCapture {
     }
 
     var displayWidth: Int {
-        guard let id = virtualDisplayID else { return display?.width ?? 0 }
+        guard let id = capturedDisplayID else { return display?.width ?? 0 }
         return ScreenCapture.physicalSize(for: id).width
     }
     var displayHeight: Int {
-        guard let id = virtualDisplayID else { return display?.height ?? 0 }
+        guard let id = capturedDisplayID else { return display?.height ?? 0 }
         return ScreenCapture.physicalSize(for: id).height
     }
 
@@ -186,6 +193,7 @@ class ScreenCapture {
     /// Setup screen capture for a specific virtual display
     func setupForVirtualDisplay(_ displayID: CGDirectDisplayID, refreshRate: Int = 60) async throws {
         self.virtualDisplayID = displayID
+        self.captureDisplayID = displayID
         self.refreshRate = refreshRate
         try await setupDisplay()
         try await setupStream()
@@ -278,9 +286,9 @@ class ScreenCapture {
     // MARK: - Display setup
 
     private func setupDisplay() async throws {
-        guard let virtualDisplayID = virtualDisplayID else {
+        guard let requested = captureDisplayID ?? virtualDisplayID else {
             throw NSError(domain: "ScreenCapture", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Virtual display ID not set"])
+                userInfo: [NSLocalizedDescriptionKey: "Display ID not set"])
         }
 
         for attempt in 1...5 {
@@ -298,26 +306,59 @@ class ScreenCapture {
 
             debugLog("SCShareableContent returned \(content.displays.count) displays: \(content.displays.map { $0.displayID })")
 
-            if let virtualDisplay = content.displays.first(where: { $0.displayID == virtualDisplayID }) {
-                display = virtualDisplay
-                debugLog("Capturing virtual display: \(virtualDisplay.width)x\(virtualDisplay.height) (ID: \(virtualDisplayID))")
+            // ScreenCaptureKit never lists a mirror clone — only the display
+            // macOS actually renders into is shareable. With mirror mode on the
+            // virtual display can be either side of the set, so capture the
+            // shareable member instead of failing the whole startup.
+            if let target = shareableMember(of: requested, in: content) {
+                display = target
+                captureDisplayID = target.displayID
+                if target.displayID != requested {
+                    debugLog("Mirror set: display \(requested) is a clone — capturing master display \(target.displayID)")
+                }
+                debugLog("Capturing display: \(target.width)x\(target.height) (ID: \(target.displayID))")
                 return
             }
 
             if attempt < 5 {
-                debugLog("Virtual display \(virtualDisplayID) not found in attempt \(attempt), retrying...")
+                debugLog("Display \(requested) not found in attempt \(attempt), retrying...")
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
 
         throw NSError(domain: "ScreenCapture", code: 2,
-            userInfo: [NSLocalizedDescriptionKey: "Virtual display with ID \(virtualDisplayID) not found after 5 attempts"])
+            userInfo: [NSLocalizedDescriptionKey: "Display with ID \(requested) not found after 5 attempts"])
+    }
+
+    /// The shareable display that renders `displayID`'s pixels: itself when it
+    /// is not mirrored, otherwise the master of its mirror set. A clone has no
+    /// shareable entry of its own, so asking for it directly always fails.
+    private func shareableMember(of displayID: CGDirectDisplayID, in content: SCShareableContent) -> SCDisplay? {
+        if let own = content.displays.first(where: { $0.displayID == displayID }) {
+            return own
+        }
+        guard CGDisplayIsInMirrorSet(displayID) != 0 else { return nil }
+
+        var online = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(32, &online, &count) == .success else { return nil }
+        let members = online.prefix(Int(count)).filter { CGDisplayIsInMirrorSet($0) != 0 }
+        debugLog("Mirror set members: \(members) — virtual \(displayID) is a clone")
+
+        // The master mirrors nothing; the clones point at it.
+        let master = members.first { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+        for candidate in ([master].compactMap { $0 } + members) {
+            if let shareable = content.displays.first(where: { $0.displayID == candidate }) {
+                return shareable
+            }
+        }
+        return nil
     }
 
     // MARK: - Stream setup
 
     private func setupStream() async throws {
-        guard let display = display, virtualDisplayID != nil else {
+        guard let display = display, capturedDisplayID != nil else {
             throw NSError(domain: "ScreenCapture", code: 2,
                 userInfo: [NSLocalizedDescriptionKey: "Display not initialized"])
         }
@@ -358,7 +399,11 @@ class ScreenCapture {
         // default, so it renders identically everywhere.
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.showsCursor = true
-        config.queueDepth = 4
+        // Queue depth is pure latency: every buffered frame is one more display
+        // refresh between the Mac's screen and the tablet. Two is enough to
+        // absorb an encode hiccup without adding a frame of delay — the frame
+        // handler drops anything the encoder cannot keep up with anyway.
+        config.queueDepth = 2
         config.capturesAudio = false
         config.backgroundColor = .clear
         config.scalesToFit = false
@@ -543,6 +588,14 @@ class ScreenCapture {
 
     // MARK: - Stream restart
 
+    /// Re-resolve which display to capture and restart the stream. Mirroring
+    /// swaps which display ScreenCaptureKit exposes, so the target has to be
+    /// looked up again whenever the mirror set changes.
+    func refreshCaptureTarget() {
+        debugLog("Capture target refresh requested (mirror state changed)")
+        restartStream()
+    }
+
     private func restartStream() {
         guard isStreaming else {
             debugLog("restartStream skipped — not streaming")
@@ -619,7 +672,7 @@ class ScreenCapture {
     /// stopStreaming.
     private func createDisplaySleepAssertion() {
         guard !hasDisplaySleepAssertion else { return }
-        let reason = "Side Screen is streaming to an external tablet display" as CFString
+        let reason = "Kyi Mal is streaming to an external tablet display" as CFString
         let result = IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
@@ -647,7 +700,7 @@ class ScreenCapture {
     // MARK: - CGDisplayStream fallback
 
     private func attemptFallbackCapture() {
-        guard let displayID = virtualDisplayID else {
+        guard let displayID = capturedDisplayID else {
             debugLog("Fallback skipped — no displayID")
             return
         }

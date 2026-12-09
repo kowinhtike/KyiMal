@@ -40,6 +40,11 @@ private enum WireMessage {
     /// BEFORE type 8, so the host knows which profile to apply before the
     /// display config goes out.
     static let clientIdentity: UInt8 = 18
+    /// Client→server, 1 high-bit payload byte: tablet physical orientation in
+    /// 90° steps (0..3). Only sent by clients that saw the dynamic-orientation
+    /// flag in displayConfig. Consumed by hosts that know type 19; older hosts
+    /// skip the payload like types 11/14/18.
+    static let clientOrientationChanged: UInt8 = 19
 }
 
 private extension String {
@@ -191,6 +196,10 @@ class StreamingServer {
     /// this tablet's profile, then call `resumeProtocolStartup()`.
     var onPrepareForClient: ((_ key: String?, _ name: String) -> Bool)?
 
+    /// Fired when the tablet reports a stable physical orientation change
+    /// (type 19). Value is 0/1/2/3 for 0/90/180/270 degrees.
+    var onOrientationChanged: ((Int) -> Void)?
+
     // Code pairing (issue #35): when non-nil, a pre-auth "SSPC" request
     // carrying this one-time code is answered with the real auth token, and
     // the client reconnects through the normal SSWA handshake. Only honored
@@ -238,6 +247,9 @@ class StreamingServer {
     private var displayWidth = 1920
     private var displayHeight = 1080
     private var rotation = 0
+    /// Sent to the client as flag bit 4 of the display transform so the tablet
+    /// knows to follow its sensor instead of locking the orientation we send.
+    private var dynamicOrientationEnabled = false
     private var flipHorizontal = false
     private var flipVertical = false
     private var isReceiving = false
@@ -624,12 +636,13 @@ class StreamingServer {
         desktopHeight = height
     }
 
-    func setDisplaySize(width: Int, height: Int, rotation: Int = 0, flipHorizontal: Bool = false, flipVertical: Bool = false) {
+    func setDisplaySize(width: Int, height: Int, rotation: Int = 0, flipHorizontal: Bool = false, flipVertical: Bool = false, dynamicOrientation: Bool? = nil) {
         displayWidth = width
         displayHeight = height
         self.rotation = rotation
         self.flipHorizontal = flipHorizontal
         self.flipVertical = flipVertical
+        if let dynamicOrientation { self.dynamicOrientationEnabled = dynamicOrientation }
     }
 
     func updateDisplayTransform(rotation: Int, flipHorizontal: Bool, flipVertical: Bool) {
@@ -639,10 +652,22 @@ class StreamingServer {
         sendDisplaySize()
     }
 
+    /// Toggle sensor-driven orientation for the connected client. The flag
+    /// rides in transform/1000 bit 4, so old clients only see bits 1 and 2
+    /// (flip) and ignore it.
+    func setDynamicOrientation(_ enabled: Bool) {
+        guard dynamicOrientationEnabled != enabled else { return }
+        dynamicOrientationEnabled = enabled
+        sendDisplaySize()
+    }
+
     func sendDisplaySize() {
         guard let connection = connection else { return }
 
-        let transform = rotation + (flipHorizontal ? 1000 : 0) + (flipVertical ? 2000 : 0)
+        let transform = rotation
+            + (flipHorizontal ? 1000 : 0)
+            + (flipVertical ? 2000 : 0)
+            + (dynamicOrientationEnabled ? 4000 : 0)
         var data = Data()
         data.append(WireMessage.displayConfig)
         data.append(contentsOf: withUnsafeBytes(of: Int32(displayWidth).bigEndian) { Data($0) })
@@ -650,7 +675,7 @@ class StreamingServer {
         data.append(contentsOf: withUnsafeBytes(of: Int32(transform).bigEndian) { Data($0) })
 
         connection.send(content: data, completion: .contentProcessed { _ in })
-        debugLog("Sent display config: \(displayWidth)x\(displayHeight) @ \(rotation)°, h=\(flipHorizontal), v=\(flipVertical)")
+        debugLog("Sent display config: \(displayWidth)x\(displayHeight) @ \(rotation)°, h=\(flipHorizontal), v=\(flipVertical), dynamic=\(dynamicOrientationEnabled)")
         sendDesktopGeometry()
     }
 
@@ -860,6 +885,19 @@ class StreamingServer {
                     // went out without geometry, so send it on its own.
                     if connectionReady { sendDesktopGeometry() }
                 }
+
+            case WireMessage.clientOrientationChanged:
+                // Type + one high-bit byte: 0x80 | (rotation / 90).
+                guard inputBuffer.count >= 2 else { return }
+                let payload = inputByte(at: 1)
+                consumeInputBytes(2)
+                guard payload & 0x80 != 0 else {
+                    debugLog("Malformed orientation payload — ignoring")
+                    continue
+                }
+                let steps = Int(payload & 0x03)
+                debugLog("Tablet physical orientation: \(steps * 90)°")
+                onOrientationChanged?(steps)
 
             case WireMessage.clientIdentity:
                 // Type + DeviceIdentityCodec payload (32-byte UUID, count

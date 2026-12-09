@@ -23,6 +23,22 @@ final class DeviceProfileStoreTests: XCTestCase {
         DeviceProfile(id: id, name: id, lastConnected: Date(timeIntervalSince1970: seconds), settings: settings ?? self.settings())
     }
 
+    func testQuickPresetIsSavedPerTablet() {
+        let store = freshStore()
+        var tuned = settings()
+        tuned.activePreset = QuickPreset.custom.rawValue
+        tuned.bitrate = 700
+        store.save(profile("a", at: 1000, tuned))
+        XCTAssertEqual(store.profile(id: "a")?.settings.activePreset, QuickPreset.custom.rawValue)
+        XCTAssertEqual(store.profile(id: "a")?.settings.bitrate, 700)
+    }
+
+    func testQuickPresetDefaultsWhenUnspecified() {
+        let store = freshStore()
+        store.save(profile("a", at: 1000))
+        XCTAssertEqual(store.profile(id: "a")?.settings.activePreset, QuickPreset.sharpText.rawValue)
+    }
+
     func testSaveAndLookUp() {
         let store = freshStore()
         store.save(profile("a", at: 1000, settings(resolution: "2560x1600", x: 1440)))

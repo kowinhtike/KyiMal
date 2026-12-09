@@ -4,28 +4,28 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-echo "🚀 Starting Side Screen..."
+echo "🚀 Starting Kyi Mal..."
 
 # Kill any existing instance
-pkill -f SideScreen 2>/dev/null || true
+pkill -f Kyi Mal 2>/dev/null || true
 sleep 0.3
 
 # Check if app bundle exists
-if [ -d "$ROOT_DIR/SideScreen.app" ]; then
-    echo "  Opening SideScreen.app..."
-    open "$ROOT_DIR/SideScreen.app"
-elif [ -f "$ROOT_DIR/MacHost/.build/release/SideScreen" ]; then
+if [ -d "$ROOT_DIR/KyiMal.app" ]; then
+    echo "  Opening KyiMal.app..."
+    open "$ROOT_DIR/KyiMal.app"
+elif [ -f "$ROOT_DIR/MacHost/.build/release/Kyi Mal" ]; then
     echo "  Running release binary..."
-    "$ROOT_DIR/MacHost/.build/release/SideScreen" &
-elif [ -f "$ROOT_DIR/MacHost/.build/debug/SideScreen" ]; then
+    "$ROOT_DIR/MacHost/.build/release/Kyi Mal" &
+elif [ -f "$ROOT_DIR/MacHost/.build/debug/Kyi Mal" ]; then
     echo "  Running debug binary..."
-    "$ROOT_DIR/MacHost/.build/debug/SideScreen" &
+    "$ROOT_DIR/MacHost/.build/debug/Kyi Mal" &
 else
     echo "❌ No build found. Building now..."
     "$SCRIPT_DIR/build_mac.sh"
     echo ""
-    echo "  Opening SideScreen.app..."
-    open "$ROOT_DIR/SideScreen.app"
+    echo "  Opening KyiMal.app..."
+    open "$ROOT_DIR/KyiMal.app"
 fi
 
 echo ""
@@ -42,5 +42,5 @@ fi
 
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "Open 'Side Screen' on Android and tap Connect"
+echo "Open 'Kyi Mal' on Android and tap Connect"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

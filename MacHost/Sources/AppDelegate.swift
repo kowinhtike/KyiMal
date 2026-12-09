@@ -61,6 +61,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// the display: the observers that would restart the server or push a
     /// display config early stand down, the switch does that work itself.
     private var isSwitchingProfile = false
+    /// True while a tablet-reported orientation is being installed, so the
+    /// ordinary transform observer does not push a display config for the old
+    /// display just before the restart rebuilds it.
+    private var isApplyingTabletOrientation = false
     /// Name of the wireless device currently streaming (nil when no wireless client is active).
     /// Used to roll its `lastConnected` timestamp forward every status refresh tick so the UI
     /// shows "just now" while connected and freezes at the disconnect moment afterward.
@@ -75,6 +79,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// The effective refresh rate the running pipeline was built with — lets
     /// the refresh-rate observer skip restarts that would change nothing.
     private var lastAppliedRefreshRate: Int?
+    /// Physical display being copied in touch-display mode. Nil in the normal
+    /// virtual-display flow.
+    /// Mode the running server was built for.
+    private var runningDisplayMode: DisplayMode?
     var isDaemonMode = false // Deprecated: keeping variable for ABI compatibility but unused
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -123,11 +131,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if settings.autoStartStreamingOnLaunch {
             settings.connectionMode = settings.startupMode
             Task {
-                await self.checkPermissions()
-                if self.settings.hasScreenRecordingPermission {
-                    await self.startServer()
-                } else {
-                    debugLog("Auto-start skipped: Screen Recording permission not granted")
+                // Nobody can click Retry on a display-less Mac. Give permission
+                // detection and the capture pipeline a few attempts to settle.
+                for attempt in 0..<4 {
+                    await self.checkPermissions()
+                    if self.settings.hasScreenRecordingPermission {
+                        await self.startServer()
+                        if self.settings.isRunning { break }
+                    }
+                    debugLog("Auto-start attempt \(attempt + 1) did not come up")
+                    if attempt < 3 { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                }
+                if !self.settings.isRunning {
+                    debugLog("Auto-start failed after 4 attempts — check Screen Recording permission")
                 }
             }
         }
@@ -254,9 +270,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .dropFirst()
             .sink { [weak self] rotation, flipHorizontal, flipVertical in
                 // A profile switch sends the config itself, once the codec is known.
-                guard let self = self, self.settings.isRunning, !self.isSwitchingProfile else { return }
+                guard let self = self, self.settings.isRunning, !self.isSwitchingProfile,
+                      !self.isApplyingTabletOrientation else { return }
                 print("🔄 Display transform changed: \(rotation)°, h=\(flipHorizontal), v=\(flipVertical)")
                 self.streamingServer?.updateDisplayTransform(rotation: rotation, flipHorizontal: flipHorizontal, flipVertical: flipVertical)
+            }
+            .store(in: &cancellables)
+
+        // Opt-in flag only: the tablet needs to know it may follow its sensor.
+        // No display rebuild here — the next physical turn is what restarts.
+        settings.$dynamicOrientation
+            .dropFirst()
+            .sink { [weak self] enabled in
+                self?.streamingServer?.setDynamicOrientation(enabled)
             }
             .store(in: &cancellables)
 
@@ -313,6 +339,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        // Switching between Extend / Mirror / Touch display changes whether a
+        // virtual display exists at all, so it needs a full server restart —
+        // the same way a resolution or connection-mode change does. Debounced
+        // because the mode setter can flip two booleans back to back.
+        settings.objectWillChange
+            .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.settings.isRunning, !self.isSwitchingProfile else { return }
+                guard let running = self.runningDisplayMode,
+                      running != self.settings.displayMode else { return }
+                self.restartRunningServer(reason: "Display mode changed to \(self.settings.displayMode.label)")
+            }
+            .store(in: &cancellables)
+
         // Every settings change lands in the profile it belongs to (see
         // syncCurrentProfile). objectWillChange fires before the new value is
         // stored; the debounce reads it after.
@@ -335,11 +375,36 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Wire type 19 from the tablet: it was turned in the user's hand. The
+    /// Mac owns the display shape, so it installs the matching rotation and
+    /// does the same stop/start it uses for a resolution change. The Android
+    /// auto-reconnect loop then comes back to the new shape on its own.
+    @MainActor
+    private func handleTabletOrientation(steps: Int) {
+        guard settings.dynamicOrientation, settings.isRunning else { return }
+        let rotation = (steps % 4) * 90
+        guard rotation != settings.rotation else {
+            debugLog("Tablet orientation \(rotation)° matches running display — no restart")
+            return
+        }
+
+        // The profile is authoritative on the next connect. Write the new
+        // rotation there before the restart, otherwise prepareProfile would
+        // restore the old shape and the tablet would snap back.
+        isApplyingTabletOrientation = true
+        settings.rotation = rotation
+        isApplyingTabletOrientation = false
+        if let key = activeProfileKey {
+            deviceProfileStore.updateSettings(settings.profileSettings, for: key)
+        }
+        restartRunningServer(reason: "Tablet turned to \(rotation)°")
+    }
+
     func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "Side Screen")
+            button.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "Kyi Mal")
         }
 
         // Items are rebuilt on every open (menuNeedsUpdate) so the menu always
@@ -389,6 +454,58 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 Task { [weak self] in
                     await self?.startServer()
+                }
+            }
+        }
+        settings.onApplyLayout = { [weak self] in
+            guard let self, self.settings.isRunning else { return }
+
+            // A mode switch needs a different startup path; the observer below
+            // normally handles it, this covers a click racing the debounce.
+            if self.runningDisplayMode != self.settings.displayMode {
+                self.restartRunningServer(reason: "Display mode changed to \(self.settings.displayMode.label)")
+                return
+            }
+
+            let wasMirrored = self.virtualDisplayManager?.isMirrored() ?? false
+            let previousTarget = self.virtualDisplayManager?.mirrorTarget
+            let resolvedTarget = MirrorTarget.resolve(id: self.settings.mirrorTargetID)
+            self.virtualDisplayManager?.mirrorTarget = resolvedTarget
+            self.virtualDisplayManager?.restoreLayout(self.settings.currentLayout)
+            self.captureAndSaveLayout()
+            // Already mirrored, so restoreLayout leaves the set alone — moving
+            // to another display needs the mirror re-applied explicitly.
+            if self.settings.mirrorMode, previousTarget != resolvedTarget {
+                try? self.virtualDisplayManager?.setMirrorMode(true)
+            }
+            // Mirroring changes which display is shareable, so the capture has
+            // to look its target up again — otherwise it keeps streaming the
+            // display it was bound to before the switch.
+            let isMirrored = self.virtualDisplayManager?.isMirrored() ?? false
+            if wasMirrored != isMirrored || (isMirrored && previousTarget != resolvedTarget) {
+                self.screenCapture?.refreshCaptureTarget()
+            }
+        }
+        settings.onEnableHeadless = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                self.settings.connectionMode = self.settings.startupMode
+                self.settings.autoStartStreamingOnLaunch = true
+                self.settings.tabletAsMain = true
+                self.settings.rememberLayout = true
+                do {
+                    if #available(macOS 13.0, *) {
+                        try DaemonManager.shared.enable()
+                    }
+                } catch {
+                    let alert = NSAlert()
+                    alert.messageText = "Could not enable Launch at Login"
+                    alert.informativeText = error.localizedDescription
+                    alert.alertStyle = .warning
+                    alert.runModal()
+                }
+                if !self.settings.isRunning && !self.isStartingServer {
+                    await self.startServer()
                 }
             }
         }
@@ -570,10 +687,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         do {
-            // Create virtual display and run ADB setup in parallel
+            // Settings changed while stopped belong to the last-used tablet.
+            // Flush them before the display is built from those values.
+            await MainActor.run { self.syncCurrentProfile() }
+
+            // Both modes use a virtual display: in extend mode it is a second
+            // desktop (main or beside the Mac); in mirror mode it is a clone of
+            // the chosen physical panel. Touch works the same in both.
             let manager = VirtualDisplayManager()
             virtualDisplayManager = manager
             try createVirtualDisplay(on: manager)
+            runningDisplayMode = settings.displayMode
 
             await MainActor.run {
                 settings.displayCreated = true
@@ -590,7 +714,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 group.addTask { try? await Task.sleep(nanoseconds: 500_000_000) }
             }
 
-            manager.restoreDisplayPosition()
+            manager.restoreLayout(settings.currentLayout)
             screenCapture = try await makeCapture(for: manager)
 
             // Setup server
@@ -608,7 +732,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
             }
-            configureDisplayGeometry(on: streamingServer, for: manager)
+            configureDisplayGeometry(on: streamingServer, displayID: manager.displayID)
             streamingServer?.onPrepareForClient = { [weak self] key, name in
                 guard let self = self, let key = key else { return true }
                 Task { @MainActor in await self.prepareProfile(key: key, name: name) }
@@ -635,9 +759,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 // Whatever the codec negotiation settled on, this is what the
                 // stream's SPS will carry, so it is what the client must size
                 // its decoder for.
-                let desktop = self.settings.resolutionSize
+                let desktop = self.visibleDesktopSize
                 self.streamingServer?.setDesktopSize(width: desktop.width, height: desktop.height)
-                self.streamingServer?.setDisplaySize(width: enc.width, height: enc.height, rotation: self.settings.rotation, flipHorizontal: self.settings.flipHorizontal, flipVertical: self.settings.flipVertical)
+                self.streamingServer?.setDisplaySize(width: enc.width, height: enc.height, rotation: self.settings.rotation, flipHorizontal: self.settings.flipHorizontal, flipVertical: self.settings.flipVertical, dynamicOrientation: self.settings.dynamicOrientation)
             }
             streamingServer?.onKeyframeRequested = { [weak self] force in
                 self?.screenCapture?.requestKeyframeOrReplayCachedFrame(force: force)
@@ -661,6 +785,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             streamingServer?.onTouchEvent = { [weak self] x, y, action, pointerCount, x2, y2 in
                 self?.handleTouch(x: x, y: y, action: action, pointerCount: pointerCount, x2: x2, y2: y2)
+            }
+            streamingServer?.onOrientationChanged = { [weak self] steps in
+                guard let self else { return }
+                Task { @MainActor in
+                    self.handleTabletOrientation(steps: steps)
+                }
             }
 
             streamingServer?.onStats = { [weak self] fps, mbps in
@@ -689,7 +819,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             print("❌ Failed to start: \(error)")
             await MainActor.run {
-                self.tearDownServerResources(saveDisplayPosition: false)
+                self.tearDownServerResources(saveLayout: false)
 
                 let alert = NSAlert()
                 alert.messageText = "Failed to Start Server"
@@ -711,12 +841,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             name: "SideScreen"
         )
 
+        // Which physical display the tablet copies, resolved from the stored
+        // UUID because display IDs do not survive a reboot.
+        manager.mirrorTarget = MirrorTarget.resolve(id: settings.mirrorTargetID)
+
         // Disable mirror mode (may fail if already in extend mode)
         do {
             try manager.disableMirrorMode()
         } catch {
             // Not critical - continue anyway
         }
+        // Install the user's intent before the topology observer can fire,
+        // so a hot-plug in this window cannot flip the main display.
+        manager.setDesiredLayout(settings.currentLayout)
     }
 
     /// Capture for `manager`'s display, already positioned.
@@ -734,6 +871,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         let capture = try await ScreenCapture()
+        configureCaptureCallback(capture)
+        lastAppliedRefreshRate = settings.effectiveRefreshRate
+        try await capture.setupForVirtualDisplay(displayID, refreshRate: settings.effectiveRefreshRate)
+        return capture
+    }
+
+    private func configureCaptureCallback(_ capture: ScreenCapture) {
         capture.onCaptureMethodChanged = { [weak self] method in
             guard let self = self else { return }
             debugLog("Capture method: \(method)")
@@ -741,21 +885,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.settings.captureMethod = method
             }
         }
-        lastAppliedRefreshRate = settings.effectiveRefreshRate
-        try await capture.setupForVirtualDisplay(displayID, refreshRate: settings.effectiveRefreshRate)
-        return capture
     }
 
-    private func configureDisplayGeometry(on server: StreamingServer?, for manager: VirtualDisplayManager) {
-        guard let displayID = manager.displayID else { return }
+    /// Logical size of the desktop the tablet is looking at. In mirror mode
+    /// that is the physical master, which macOS may have resized to match the
+    /// virtual display, so `resolutionSize` would be a lie.
+    private var visibleDesktopSize: (width: Int, height: Int) {
+        if let captured = screenCapture?.capturedDisplayID,
+           captured != virtualDisplayManager?.displayID {
+            let bounds = CGDisplayBounds(captured)
+            if bounds.width > 0, bounds.height > 0 {
+                return (Int(bounds.width), Int(bounds.height))
+            }
+        }
+        return settings.resolutionSize
+    }
+
+    private func configureDisplayGeometry(on server: StreamingServer?, displayID: CGDirectDisplayID?) {
+        guard let displayID else { return }
         // displayConfig carries the ENCODED size, always. The client sizes and
         // selects its decoder from it, so a friendlier number here makes it
         // check capabilities against a resolution it will never receive. The
         // logical desktop travels separately, for display only.
-        let size = settings.resolutionSize
-        let initialEncode = ScreenCapture.physicalSize(for: displayID)
+        let size = visibleDesktopSize
+        // Mirror mode captures the physical master, so the advertised size must
+        // follow the display being captured, not the virtual one.
+        let initialEncode = ScreenCapture.physicalSize(for: screenCapture?.capturedDisplayID ?? displayID)
         server?.setDesktopSize(width: size.width, height: size.height)
-        server?.setDisplaySize(width: initialEncode.width, height: initialEncode.height, rotation: settings.rotation, flipHorizontal: settings.flipHorizontal, flipVertical: settings.flipVertical)
+        server?.setDisplaySize(width: initialEncode.width, height: initialEncode.height, rotation: settings.rotation, flipHorizontal: settings.flipHorizontal, flipVertical: settings.flipVertical, dynamicOrientation: settings.dynamicOrientation)
     }
 
     private func startStreaming(to server: StreamingServer) {
@@ -784,8 +941,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Flush whatever the current settings belong to (the last tablet, or
         // one that never disconnected cleanly) before they are replaced.
-        virtualDisplayManager?.saveDisplayPosition()
-        syncCurrentProfile()
+        captureAndSaveLayout()
 
         let current = settings.profileSettings
         let stored = deviceProfileStore.profile(id: key)
@@ -813,8 +969,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         } else {
             debugLog("Profile \(displayName): applied live")
-            if target.positionX != current.positionX || target.positionY != current.positionY {
-                virtualDisplayManager?.restoreDisplayPosition()
+            if target.positionX != current.positionX || target.positionY != current.positionY
+                || target.tabletAsMain != current.tabletAsMain
+                || target.mirrorMode != current.mirrorMode
+                || target.rememberLayout != current.rememberLayout {
+                virtualDisplayManager?.restoreLayout(settings.currentLayout)
+                // A mirror switch moves the shareable display, so the running
+                // capture has to re-resolve its target.
+                if target.mirrorMode != current.mirrorMode {
+                    screenCapture?.refreshCaptureTarget()
+                }
             }
         }
     }
@@ -829,11 +993,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         try createVirtualDisplay(on: manager)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        manager.restoreDisplayPosition()
+        manager.restoreLayout(settings.currentLayout)
         let capture = try await makeCapture(for: manager)
         guard streamingServer === server else { return }
         screenCapture = capture
-        configureDisplayGeometry(on: server, for: manager)
+        configureDisplayGeometry(on: server, displayID: manager.displayID)
         startStreaming(to: server)
     }
 
@@ -843,9 +1007,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard activeProfileKey != nil else { return }
         // Mid-switch the display is a fresh one not yet moved into place.
         if !isSwitchingProfile {
-            virtualDisplayManager?.saveDisplayPosition()
+            captureAndSaveLayout()
+        } else {
+            syncCurrentProfile()
         }
-        syncCurrentProfile()
         activeProfileKey = nil
     }
 
@@ -889,9 +1054,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func tearDownServerResources(saveDisplayPosition: Bool) {
-        if saveDisplayPosition {
-            virtualDisplayManager?.saveDisplayPosition()
+    /// Capture what macOS shows right now and store it both globally and in
+    /// the active tablet's profile, so the next connect starts from here.
+    private func captureAndSaveLayout() {
+        guard var layout = virtualDisplayManager?.currentLayout() else { return }
+        // The flags are what the user chose in Settings; only the origin is
+        // observed from macOS. Keeping both separate avoids losing an intent
+        // that WindowServer has not had time to apply yet.
+        layout.tabletAsMain = settings.tabletAsMain
+        layout.mirrorMode = settings.mirrorMode
+        layout.rememberLayout = settings.rememberLayout
+        settings.applyLayout(layout)
+        syncCurrentProfile()
+    }
+
+    private func tearDownServerResources(saveLayout: Bool) {
+        if saveLayout {
+            captureAndSaveLayout()
         }
         settings.pairingCode = nil
         streamingServer?.expectedPairingCode = nil
@@ -903,6 +1082,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         screenCapture = nil
         streamingServer = nil
         virtualDisplayManager = nil
+        runningDisplayMode = nil
         currentWirelessDevice = nil
 
         settings.isRunning = false
@@ -914,8 +1094,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func stopServer() {
-        tearDownServerResources(saveDisplayPosition: true)
-        syncCurrentProfile()
+        // captureAndSaveLayout inside teardown already synced the profile
+        // while activeProfileKey still pointed at the right tablet.
+        tearDownServerResources(saveLayout: true)
         activeProfileKey = nil
 
         print("⏹️ Server stopped")
@@ -969,7 +1150,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        guard let displayID = virtualDisplayManager?.displayID else { return }
+        // Map onto the display the tablet is actually showing: in mirror mode
+        // that is the physical master, not our virtual clone.
+        guard let displayID = screenCapture?.capturedDisplayID ?? virtualDisplayManager?.displayID else { return }
         let bounds = CGDisplayBounds(displayID)
 
         let p1 = CGPoint(
@@ -1387,6 +1570,6 @@ extension AppDelegate: NSMenuDelegate {
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Side Screen", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit Kyi Mal", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 }

@@ -1,4 +1,4 @@
-# Publishing Side Screen on Google Play
+# Publishing Kyi Mal on Google Play
 
 Checklist for getting the Android client onto the Play Store. The Mac host is unaffected.
 
@@ -11,7 +11,7 @@ keytool -genkeypair -v \
   -keystore ~/sidescreen-upload.jks \
   -alias sidescreen-upload \
   -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname "CN=Side Screen, O=Side Screen, C=VN"
+  -dname "CN=Kyi Mal, O=Kyi Mal, C=VN"
 ```
 
 It will prompt for a keystore password and a key password (use the same for both to keep it simple).
@@ -32,13 +32,13 @@ Repo → Settings → Secrets and variables → Actions → New repository secre
 Or via CLI:
 
 ```bash
-gh secret set ANDROID_KEYSTORE_BASE64 -R tranvuongquocdat/SideScreen < <(base64 -i ~/sidescreen-upload.jks)
-gh secret set ANDROID_KEYSTORE_PASSWORD -R tranvuongquocdat/SideScreen
-gh secret set ANDROID_KEY_ALIAS -R tranvuongquocdat/SideScreen --body sidescreen-upload
-gh secret set ANDROID_KEY_PASSWORD -R tranvuongquocdat/SideScreen
+gh secret set ANDROID_KEYSTORE_BASE64 -R tranvuongquocdat/Kyi Mal < <(base64 -i ~/sidescreen-upload.jks)
+gh secret set ANDROID_KEYSTORE_PASSWORD -R tranvuongquocdat/Kyi Mal
+gh secret set ANDROID_KEY_ALIAS -R tranvuongquocdat/Kyi Mal --body sidescreen-upload
+gh secret set ANDROID_KEY_PASSWORD -R tranvuongquocdat/Kyi Mal
 ```
 
-Once set, every tag push (`release.yml`) produces both `SideScreen-<ver>-android.apk` (attached to the GitHub Release) and `SideScreen-<ver>-android.aab` (workflow artifact only, not attached to the release) signed with the upload key. Without the secrets the build silently falls back to the debug key (fine for CI on forks, not for Play).
+Once set, every tag push (`release.yml`) produces both `KyiMal-<ver>-android.apk` (attached to the GitHub Release) and `KyiMal-<ver>-android.aab` (workflow artifact only, not attached to the release) signed with the upload key. Without the secrets the build silently falls back to the debug key (fine for CI on forks, not for Play).
 
 To build a signed bundle locally:
 
@@ -54,7 +54,7 @@ cd AndroidClient && ./gradlew bundleRelease
 ## 3. Play Console: create the app
 
 Play Console → **Create app**
-- App name: `Side Screen`
+- App name: `Kyi Mal`
 - Default language: English (United States)
 - App or game: App · Free
 - Accept the declarations.
@@ -69,13 +69,13 @@ Play Console → **Create app**
 - **Phone screenshots** (min 2, 16:9 or 9:16, 320–3840 px): take on a phone or tablet in portrait; `resources/screenshots/android_*.png` can be reused if they meet the size rules.
 - **7-inch and 10-inch tablet screenshots**: required for the tablet listing. Take landscape screenshots of the app mirroring a Mac desktop.
 - **Category**: Tools. **Tags**: Productivity.
-- **Contact email**: your developer email. **Website**: `https://github.com/tranvuongquocdat/SideScreen`.
+- **Contact email**: your developer email. **Website**: `https://github.com/kowinhtike/KyiMal`.
 
 ### Policy section (Monitor and manage → Policy → App content)
 
-- **Privacy policy URL**: `https://github.com/tranvuongquocdat/SideScreen/blob/main/PRIVACY_POLICY.md`
+- **Privacy policy URL**: `https://github.com/kowinhtike/KyiMal/blob/main/PRIVACY_POLICY.md`
 - **Ads**: No, the app does not contain ads.
-- **App access**: All functionality is available without special access. (Reviewers need a Mac to see streaming; add a note: "Requires the free Side Screen macOS host from the GitHub releases page. Without a Mac the app shows the connection screen only.")
+- **App access**: All functionality is available without special access. (Reviewers need a Mac to see streaming; add a note: "Requires the free Kyi Mal macOS host from the GitHub releases page. Without a Mac the app shows the connection screen only.")
 - **Content rating**: fill the IARC questionnaire → Utility/Productivity; answer No to everything → rated Everyone.
 - **Target audience**: 18 and over (simplest; avoids the Families policy).
 - **News app**: No. **COVID-19 app**: No. **Government app**: No.
@@ -96,12 +96,12 @@ Personal developer accounts created after Nov 2023 must run a **closed test with
 4. After 14 days: Dashboard → **Apply for production access**, answer the short questionnaire (what you tested, feedback received).
 5. Once approved: Production → Create release → Upload the `.aab` → Review → Roll out. First review usually takes 1–7 days.
 
-Tip: recruit testers through a pinned GitHub issue/Discussion ("Help test Side Screen on Google Play — 12 testers needed").
+Tip: recruit testers through a pinned GitHub issue/Discussion ("Help test Kyi Mal on Google Play — 12 testers needed").
 
 ## 5. Each later release
 
 1. Bump `VERSION`, update `CHANGELOG.md`, tag and push as usual. `versionCode` is derived from `VERSION` (`major*10000 + minor*100 + patch`) so every release has a strictly higher code.
-2. Download `SideScreen-<ver>-android.aab` from the workflow run: Actions → Release → the run for the tag → Artifacts → `android-apk`.
+2. Download `KyiMal-<ver>-android.aab` from the workflow run: Actions → Release → the run for the tag → Artifacts → `android-apk`.
 3. Play Console → Production → Create release → upload → paste release notes from `CHANGELOG.md` → Roll out.
 
 ## 6. Android developer verification (sideloading, separate from Play)

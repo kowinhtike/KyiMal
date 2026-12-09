@@ -1,4 +1,5 @@
 import Cocoa
+import Combine
 import SwiftUI
 
 // MARK: - Frosted GroupBox Component
@@ -72,7 +73,7 @@ struct VisualEffectBlur: NSViewRepresentable {
 
 /// The pages of the settings window, in sidebar order.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case overview, display, audio, connection, general, about
+    case overview, display, connection, general, about
 
     var id: String { rawValue }
 
@@ -80,7 +81,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "Overview"
         case .display: return "Display"
-        case .audio: return "Audio"
         case .connection: return "Connection"
         case .general: return "General"
         case .about: return "About"
@@ -91,7 +91,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "house"
         case .display: return "display"
-        case .audio: return "speaker.wave.2"
         case .connection: return "network"
         case .general: return "gearshape"
         case .about: return "info.circle"
@@ -220,12 +219,9 @@ struct SettingsView: View {
                         .shadow(color: Color.black.opacity(0.25), radius: 8, y: 4)
                         .scaleEffect(headerHovered ? 1.05 : 1)
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("Side Screen")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                                .fixedSize()
-                            FreeBadge()
-                        }
+                        Text("Kyi Mal")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                            .fixedSize()
                         Text("v\(AppInfo.version)")
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundColor(.secondary)
@@ -241,7 +237,7 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("About Side Screen")
+        .help("About Kyi Mal")
         .animation(.spring(response: 0.3), value: headerHovered)
         .onHover { headerHovered = $0 }
         .padding(.horizontal, 16)
@@ -331,7 +327,6 @@ struct SettingsView: View {
         switch pane {
         case .overview: overviewPane
         case .display: displayPane
-        case .audio: audioPane
         case .connection: connectionPane
         case .general: generalPane
         case .about: AboutContent(updater: updater)
@@ -518,29 +513,32 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var displayPane: some View {
-        FrostedGroupBox(title: "Display Configuration", icon: "display") {
-            VStack(alignment: .leading, spacing: 16) {
-                // Number of displays: more than one is part of Side Screen
-                // Pro. Shown, not selectable.
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Number of displays")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                        ProBadge()
-                        Spacer()
-                        // The system segmented control, stretched; 2 and 3
-                        // are there to be seen, not chosen.
-                        WideSegmentedControl(labels: ["1", "2", "3"], selectedIndex: .constant(0), enabledCount: 1)
-                            .frame(width: 200, height: 24)
-                            .help("Two or three tablets at once are part of SideScreen Pro")
-                    }
-                    Text("One tablet, one display. Two or three tablets at once, each as its own display, are part of SideScreen Pro.")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        // Quick setup: one tap for the display + streaming choices. The
+        // detailed groups below stay available for Customize.
+        FrostedGroupBox(title: "Quick setup", icon: "wand.and.stars") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Pick a starting point. Change any detail below and this tablet switches to Customize automatically.")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(QuickPreset.allCases) { preset in
+                        QuickPresetTile(
+                            preset: preset,
+                            isSelected: settings.activePreset == preset.rawValue
+                        ) {
+                            settings.applyQuickPreset(preset)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Detailed controls stay out of the way until the user asks for them.
+        if settings.activePreset == QuickPreset.custom.rawValue {
+            FrostedGroupBox(title: "Display Configuration", icon: "display") {
+            VStack(alignment: .leading, spacing: 16) {
                 // The display and the connection it takes.
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
@@ -548,7 +546,7 @@ struct SettingsView: View {
                             .fill(settings.clientConnected ? Color.green : Color.secondary.opacity(0.3))
                             .frame(width: 6, height: 6)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Side Screen")
+                            Text("Kyi Mal")
                                 .font(.system(size: 11, weight: .medium))
                             Text(settings.clientConnected
                                  ? "Streaming to a tablet"
@@ -559,17 +557,6 @@ struct SettingsView: View {
                         Spacer()
                         ConnectionModePicker(selection: settings.connectionMode) { settings.connectionMode = $0 }
                             .help("How the tablet connects: by cable, or over Wi‑Fi")
-                        // Keeping a display for one particular tablet is part
-                        // of SideScreen Pro. Shown, not selectable.
-                        Picker("", selection: .constant("")) {
-                            Text("Automatic").tag("")
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .frame(width: 124)
-                        .disabled(true)
-                        .help("Any tablet may connect. Keeping a display for one particular tablet is part of SideScreen Pro.")
                     }
                     .frame(minHeight: 22)
                     .padding(.vertical, 4)
@@ -761,6 +748,28 @@ struct SettingsView: View {
                             .foregroundColor(.accentColor)
                     }
 
+                    // Follow the tablet's physical position. The Mac remains
+                    // the owner of the display shape; the tablet only reports
+                    // that it was turned (wire type 19), and the server does
+                    // the same stop/start it already does for resolution changes.
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Follow tablet position")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                                Text("Turning the tablet restarts the stream in the new shape and reconnects automatically.")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary.opacity(0.7))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $settings.dynamicOrientation)
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -810,6 +819,89 @@ struct SettingsView: View {
                     .padding(.top, 10)
                 }
 
+            }
+        }
+
+        // Display layout (remembered globally and per tablet)
+        FrostedGroupBox(title: "Display Layout", icon: "rectangle.on.rectangle") {
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle(isOn: $settings.tabletAsMain) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep tablet as main display")
+                            .font(.system(size: 11))
+                        Text("Menu bar and Dock stay on the tablet even when another display is connected.")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Display mode", selection: Binding(
+                        get: { settings.displayMode },
+                        set: { settings.displayMode = $0 }
+                    )) {
+                        ForEach(DisplayMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    Text(settings.displayMode.help)
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if settings.displayMode == .mirror {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Picker("Mirror which display", selection: $settings.mirrorTargetID) {
+                            Text("Automatic").tag("")
+                            ForEach(MirrorTarget.all()) { target in
+                                Text(target.label).tag(target.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        Text("Pick the panel you want the tablet to copy. Touch lands on that same panel.")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 2)
+                }
+
+                Toggle(isOn: $settings.rememberLayout) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remember this layout")
+                            .font(.system(size: 11))
+                        Text("Save size and position for each tablet and restore them on every connect.")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+
+                HStack {
+                    Spacer()
+                    Button("Apply Layout Now") {
+                        settings.onApplyLayout?()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!settings.isRunning)
+                }
+
+                HStack {
+                    Spacer()
+                    Button("One-Tap Headless Setup") {
+                        settings.onEnableHeadless?()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
             }
         }
 
@@ -863,9 +955,10 @@ struct SettingsView: View {
                 }
 
                 if settings.refreshRate >= 90 {
-                    Text("High refresh rate for smooth experience")
+                    Text("Only pays off when the Mac's own display also runs this fast — the tablet's decoder budget shrinks as the rate rises, so the same frames arrive softer.")
                         .font(.system(size: 10))
-                        .foregroundColor(.green)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else if ![30, 60].contains(settings.refreshRate) {
                     Text("Custom rate — handy when a tablet shows artifacts above a certain FPS")
                         .font(.system(size: 10))
@@ -1005,32 +1098,31 @@ struct SettingsView: View {
                 }
             }
         }
-    }
+        } else {
+            // Simple view: keep the screen readable without hiding what is
+            // actually running. Everything editable lives under Customize.
+            FrostedGroupBox(title: "Current setup", icon: "checkmark.circle") {
+                VStack(alignment: .leading, spacing: 8) {
+                    let name = QuickPreset(rawValue: settings.activePreset)?.label ?? "Customize"
+                    Text("\(name) is active. Tap Customize above to change resolution, orientation, display layout, refresh rate, bitrate or quality.")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-    @ViewBuilder
-    private var audioPane: some View {
-        // Sound to the tablet is part of SideScreen Pro: shown, not selectable.
-        FrostedGroupBox(title: "Audio", icon: "speaker.wave.2", content: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sound to the tablet")
-                            .font(.system(size: 12, weight: .medium))
-                        Text("Play what the Mac plays through the tablet's speakers.")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                    HStack(spacing: 14) {
+                        Text(settings.resolution.replacingOccurrences(of: "x", with: " × "))
+                        Text("\(settings.refreshRate) Hz")
+                        Text(settings.rotation == 90 || settings.rotation == 270 ? "Portrait" : "Landscape")
                     }
-                    Spacer()
-                    Toggle("", isOn: .constant(false))
-                        .labelsHidden()
-                        .disabled(true)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.accentColor)
+
+                    Text("\(settings.effectiveQuality.capitalized) · \(settings.effectiveBitrate) Mbps · \(settings.displayMode.label)")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
                 }
-                Text("Sound to the tablet is part of SideScreen Pro.")
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-        }, trailing: { ProBadge() })
+        }
     }
 
     @ViewBuilder
@@ -1082,7 +1174,7 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Launch at Login")
                                 .font(.system(size: 12, weight: .medium))
-                            Text("Run SideScreen in the background automatically after you log in.")
+                            Text("Run Kyi Mal in the background automatically after you log in.")
                                 .font(.system(size: 10))
                                 .foregroundColor(.secondary)
                         }
@@ -1174,13 +1266,13 @@ struct SettingsView: View {
 
         FrostedGroupBox(title: "App", icon: "macwindow") {
             VStack(alignment: .leading, spacing: 12) {
-                appActionRow(title: "Restart Side Screen",
+                appActionRow(title: "Restart Kyi Mal",
                              detail: "Closes the app and opens it again.",
                              button: "Restart") {
                     restartApp()
                 }
                 Divider()
-                appActionRow(title: "Quit Side Screen",
+                appActionRow(title: "Quit Kyi Mal",
                              detail: "Stops streaming and closes the app (⌘Q).",
                              button: "Quit") {
                     NSApp.terminate(nil)
@@ -1198,7 +1290,7 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) { }
             Button("Reset", role: .destructive) {
                 settings.resetToDefaults()
-                if let window = NSApp.windows.first(where: { $0.title == "Side Screen" }) {
+                if let window = NSApp.windows.first(where: { $0.title == "Kyi Mal" }) {
                     window.center()
                 }
             }
@@ -1249,40 +1341,6 @@ struct SettingsView: View {
 }
 
 // MARK: - Supporting Views
-
-/// The small "PRO" mark on a feature that belongs to SideScreen Pro.
-struct ProBadge: View {
-    var body: some View {
-        Text("PRO")
-            .font(.system(size: 9, weight: .heavy, design: .rounded))
-            .foregroundColor(.white)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(red: 0.48, green: 0.38, blue: 1.0), .accentColor],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
-            .fixedSize()
-            .help("Part of SideScreen Pro")
-    }
-}
-
-/// The small "FREE" mark next to the app name.
-struct FreeBadge: View {
-    var body: some View {
-        Text("FREE")
-            .font(.system(size: 9, weight: .heavy, design: .rounded))
-            .foregroundColor(.secondary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.primary.opacity(0.1))
-            }
-            .fixedSize()
-    }
-}
 
 /// The native segmented control with equal segments filling whatever width it
 /// is given. Segments from `enabledCount` on are shown disabled.
@@ -1425,11 +1483,8 @@ struct AboutContent: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .shadow(color: Color.black.opacity(0.25), radius: 8, y: 4)
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text("Side Screen")
-                                .font(.system(size: 17, weight: .bold, design: .rounded))
-                            FreeBadge()
-                        }
+                        Text("Kyi Mal")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
                         Text("Version \(AppInfo.version)")
                             .font(.system(size: 12))
                             .foregroundColor(.secondary)
@@ -1441,7 +1496,7 @@ struct AboutContent: View {
                     .controlSize(.small)
                     .disabled(!updater.canCheckForUpdates)
                     .help(updater.canCheckForUpdates
-                          ? "Look for a newer version now. Side Screen also checks once a day."
+                          ? "Look for a newer version now. Kyi Mal also checks once a day."
                           : "Update checks are only available in the released build.")
                 }
 
@@ -1454,38 +1509,11 @@ struct AboutContent: View {
             }
             .frostedCard()
 
-            // SideScreen Pro: what it adds, and the way to its page.
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("SideScreen Pro")
-                            .font(.system(size: 12, weight: .semibold))
-                        ProBadge()
-                    }
-                    Text("Two or three tablets at once, each as its own display, and the Mac's sound on the tablet.")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Link(destination: AppInfo.pro) {
-                    Text("Upgrade to Pro")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background { Capsule().fill(Color.accentColor) }
-                }
-                .buttonStyle(.plain)
-                .help("Opens the SideScreen Pro page")
-            }
-            .frostedCard()
-
             FrostedGroupBox(title: "Links", icon: "link") {
                 VStack(spacing: 10) {
-                    linkRow("Website", "sidescreen.dev", AppInfo.website)
-                    Divider()
                     linkRow("GitHub", "Source code", AppInfo.github)
+                    Divider()
+                    linkRow("Upstream", "Side Screen by Tran Vuong Quoc Dat", AppInfo.upstream)
                     Divider()
                     linkRow("What's New", "Release notes", AppInfo.changelog)
                     Divider()
@@ -1493,32 +1521,10 @@ struct AboutContent: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                Text("If you find Side Screen useful, support the developer — it keeps me motivated to build more useful things.")
-                    .font(.system(size: 12))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Link(destination: AppInfo.donate) {
-                    HStack(spacing: 4) {
-                        Text("Support")
-                        Image(systemName: "heart.fill")
-                            .foregroundColor(.red)
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background { Capsule().fill(.ultraThinMaterial) }
-                    .overlay { Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1) }
-                }
-                .buttonStyle(.plain)
-            }
-            .frostedCard()
-
             HStack(spacing: 4) {
                 Spacer()
-                Text("Developed by Tran Vuong Quoc Dat with")
-                Image(systemName: "heart.fill")
-                    .foregroundColor(.red)
+                Text("Developed by Ko Win Htike · Based on Side Screen by Tran Vuong Quoc Dat (MIT)")
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
             }
             .font(.system(size: 11))
@@ -1601,6 +1607,45 @@ struct StatusRow: View {
                     .foregroundColor(color)
             }
         }
+    }
+}
+
+struct QuickPresetTile: View {
+    let preset: QuickPreset
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: preset.symbol)
+                    .font(.system(size: 15, weight: .medium))
+                Text(preset.label)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .fixedSize(horizontal: true, vertical: false)
+                Text(preset.detail)
+                    .font(.system(size: 9))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .top)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.08),
+                                  lineWidth: isSelected ? 1 : 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(preset.detail)
     }
 }
 
@@ -1714,6 +1759,68 @@ struct RotationButton: View {
 
 // MARK: - Display Settings
 
+/// How the tablet relates to the Mac's displays. This is only about the
+/// display arrangement — touch is a separate capability and works in both.
+enum DisplayMode: String, CaseIterable, Identifiable {
+    case extend = "extend"
+    case mirror = "mirror"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .extend: return "Extend desktop"
+        case .mirror: return "Mirror a display"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .extend: return "Tablet becomes a second desktop (main or beside the Mac, as chosen below). Touch works here."
+        case .mirror: return "Tablet shows an exact copy of the chosen display. Touch lands on that same display."
+        }
+    }
+}
+
+/// One tap for the display + streaming choices that matter for a tablet.
+/// `custom` means the user has gone into the detailed controls; it is saved
+/// per tablet like every preset so the exact tuned values come back.
+enum QuickPreset: String, CaseIterable, Identifiable {
+    case sharpText = "sharpText"
+    case light = "light"
+    case gaming = "gaming"
+    case custom = "custom"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .sharpText: return "Sharp text"
+        case .light: return "Light"
+        case .gaming: return "Gaming"
+        case .custom: return "Customize"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .sharpText: return "60 Hz · Medium · 1000 Mbps"
+        case .light: return "60 Hz · Ultra Low · 300 Mbps"
+        case .gaming: return "120 Hz · Gaming Boost"
+        case .custom: return "Tune every setting yourself"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .sharpText: return "textformat.size"
+        case .light: return "leaf"
+        case .gaming: return "bolt.fill"
+        case .custom: return "slider.horizontal.3"
+        }
+    }
+}
+
 class DisplaySettings: ObservableObject {
     private let defaults = UserDefaults.standard
     private let keyPrefix = "SideScreen_"
@@ -1736,11 +1843,21 @@ class DisplaySettings: ObservableObject {
     @Published var gamingBoost: Bool {
         didSet { save("gamingBoost", gamingBoost) }
     }
+    /// Last Quick setup choice. Saved globally and in each tablet profile.
+    @Published var activePreset: String {
+        didSet { save("activePreset", activePreset) }
+    }
     @Published var port: UInt16 {
         didSet { save("port", Int(port)) }
     }
     @Published var rotation: Int {
         didSet { save("rotation", rotation) }
+    }
+    /// Let the tablet's physical position drive the virtual display shape.
+    /// The Mac still owns the shape; the tablet only reports a rotation change
+    /// (wire type 19), which triggers a stop/start and an auto-reconnect.
+    @Published var dynamicOrientation: Bool {
+        didSet { save("dynamicOrientation", dynamicOrientation) }
     }
     @Published var flipHorizontal: Bool {
         didSet { save("flipHorizontal", flipHorizontal) }
@@ -1770,6 +1887,34 @@ class DisplaySettings: ObservableObject {
         didSet { save("startupMode", startupMode.rawValue) }
     }
 
+    // MARK: Display layout
+    /// Keep the tablet in the main slot even while a physical display is online.
+    @Published var tabletAsMain: Bool {
+        didSet { save("tabletAsMain", tabletAsMain) }
+    }
+    /// Mirror a physical display instead of extending the desktop.
+    @Published var mirrorMode: Bool {
+        didSet { save("mirrorMode", mirrorMode) }
+    }
+    /// Which physical display to mirror, as a CoreGraphics display UUID.
+    /// Empty means "whichever physical display is online first".
+    @Published var mirrorTargetID: String {
+        didSet { save("mirrorTargetID", mirrorTargetID) }
+    }
+    /// Two ways to arrange the tablet. Touch is independent of this choice:
+    /// `Enable Touch Input` in Touch Control works in extend and mirror alike.
+    var displayMode: DisplayMode {
+        get { mirrorMode ? .mirror : .extend }
+        set {
+            let mirror = newValue == .mirror
+            if mirrorMode != mirror { mirrorMode = mirror }
+        }
+    }
+    /// Save the arrangement macOS reports and re-apply it on the next connect.
+    @Published var rememberLayout: Bool {
+        didSet { save("rememberLayout", rememberLayout) }
+    }
+
     // Runtime state (not persisted)
     @Published var displayCreated = false
     @Published var clientConnected = false
@@ -1797,19 +1942,42 @@ class DisplaySettings: ObservableObject {
     @Published var currentBitrate: Double = 0
     @Published var captureMethod: String = "Initializing..."
 
+    /// True while a preset or a tablet profile is writing several fields at
+    /// once, so the auto-Customize observer does not fire for our own writes.
+    private var isApplyingPresetOrProfile = false
+    private var presetCancellable: AnyCancellable?
+    /// Last values the Quick setup card owns. Runtime changes (FPS, connection
+    /// state) also fire objectWillChange, so compare snapshots instead.
+    private var presetSnapshot: (String, Int, Bool, Int, String, Bool)?
+    private var presetValues: (String, Int, Bool, Int, String, Bool) {
+        (resolution, refreshRate, hiDPI, bitrate, quality, gamingBoost)
+    }
+
     var onToggleServer: (() -> Void)?
+    /// Re-apply the chosen layout to the live virtual display without
+    /// restarting the stream.
+    var onApplyLayout: (() -> Void)?
+    /// Configure everything a display-less Mac needs in one action.
+    var onEnableHeadless: (() -> Void)?
 
     init() {
         self.resolution = defaults.string(forKey: keyPrefix + "resolution") ?? "1920x1200"
         self.refreshRate = defaults.object(forKey: keyPrefix + "refreshRate") as? Int ?? 60  // Default: 60 — balanced for most tablets. 120 may saturate high-res panel pipelines.
         self.hiDPI = defaults.bool(forKey: keyPrefix + "hiDPI")
         self.bitrate = defaults.object(forKey: keyPrefix + "bitrate") as? Int ?? 1000  // Default: 1000 Mbps
-        self.quality = defaults.string(forKey: keyPrefix + "quality") ?? "ultralow"  // Default: fastest encoding
+        // Default "medium": measured on a Retina capture, Ultra Low encodes to
+        // the same ~13 ms frame age at a third of the bitrate — i.e. no latency
+        // win, only a softer picture.
+        self.quality = defaults.string(forKey: keyPrefix + "quality") ?? "medium"
         self.gamingBoost = defaults.bool(forKey: keyPrefix + "gamingBoost")
+        self.activePreset = defaults.string(forKey: keyPrefix + "activePreset") ?? QuickPreset.sharpText.rawValue
         // Default port 54321 (was 8888 in <=0.7.1; 8888 collides with jupyter/splunk/HP printers).
         // Existing users keep their saved value.
         self.port = UInt16(defaults.object(forKey: keyPrefix + "port") as? Int ?? 54321)
         self.rotation = defaults.object(forKey: keyPrefix + "rotation") as? Int ?? 0
+        // Opt-in: a tablet that rotates itself should not reshape the display
+        // until the user asks for it. Saved value wins for existing users.
+        self.dynamicOrientation = defaults.object(forKey: keyPrefix + "dynamicOrientation") as? Bool ?? false
         self.flipHorizontal = defaults.bool(forKey: keyPrefix + "flipHorizontal")
         self.flipVertical = defaults.bool(forKey: keyPrefix + "flipVertical")
         self.showAllResolutions = defaults.bool(forKey: keyPrefix + "showAllResolutions")
@@ -1821,6 +1989,32 @@ class DisplaySettings: ObservableObject {
         self.autoStartStreamingOnLaunch = defaults.object(forKey: keyPrefix + "autoStartStreamingOnLaunch") as? Bool ?? false
         let startupRaw = defaults.string(forKey: keyPrefix + "startupMode") ?? modeRaw
         self.startupMode = ConnectionMode(rawValue: startupRaw) ?? .usb
+        self.tabletAsMain = defaults.object(forKey: keyPrefix + "tabletAsMain") as? Bool ?? false
+        self.mirrorMode = defaults.object(forKey: keyPrefix + "mirrorMode") as? Bool ?? false
+        self.mirrorTargetID = defaults.string(forKey: keyPrefix + "mirrorTargetID") ?? ""
+        self.rememberLayout = defaults.object(forKey: keyPrefix + "rememberLayout") as? Bool ?? true
+
+        // Older installs saved tuned values but no preset id. They get the
+        // default id, which would wrongly claim "Sharp text" — detect the
+        // mismatch and label them Customize instead.
+        if let preset = QuickPreset(rawValue: activePreset),
+           preset != .custom,
+           !settingsMatch(preset) {
+            activePreset = QuickPreset.custom.rawValue
+        }
+        presetSnapshot = presetValues
+        presetCancellable = objectWillChange
+            .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let now = self.presetValues
+                defer { self.presetSnapshot = now }
+                guard !self.isApplyingPresetOrProfile,
+                      self.activePreset != QuickPreset.custom.rawValue else { return }
+                if let last = self.presetSnapshot, last != now {
+                    self.activePreset = QuickPreset.custom.rawValue
+                }
+            }
 
         print("Loaded settings: \(resolution) @ \(refreshRate)Hz, bitrate=\(bitrate), quality=\(quality)")
     }
@@ -1829,15 +2023,16 @@ class DisplaySettings: ObservableObject {
         defaults.set(value, forKey: keyPrefix + key)
     }
 
-    /// The tablet-specific slice of the settings, plus the display position
-    /// VirtualDisplayManager last saved (same `SideScreen_` keys).
+    /// The tablet-specific slice of the settings, including the layout
+    /// VirtualDisplayManager last captured (same `SideScreen_` keys).
     var profileSettings: ProfileSettings {
-        let hasPosition = defaults.bool(forKey: keyPrefix + "hasPosition")
+        let hasPosition = rememberLayout && defaults.bool(forKey: keyPrefix + "hasPosition")
         return ProfileSettings(
             resolution: resolution,
             refreshRate: refreshRate,
             hiDPI: hiDPI,
             rotation: rotation,
+            dynamicOrientation: dynamicOrientation,
             flipHorizontal: flipHorizontal,
             flipVertical: flipVertical,
             bitrate: bitrate,
@@ -1845,30 +2040,133 @@ class DisplaySettings: ObservableObject {
             gamingBoost: gamingBoost,
             touchEnabled: touchEnabled,
             positionX: hasPosition ? defaults.integer(forKey: keyPrefix + "positionX") : nil,
+            positionY: hasPosition ? defaults.integer(forKey: keyPrefix + "positionY") : nil,
+            tabletAsMain: tabletAsMain,
+            mirrorMode: mirrorMode,
+            rememberLayout: rememberLayout,
+            activePreset: activePreset
+        )
+    }
+
+    /// The live layout as the display manager should apply it. A layout the
+    /// user asked not to remember carries no position.
+    var currentLayout: DisplayLayout {
+        let hasPosition = rememberLayout && defaults.bool(forKey: keyPrefix + "hasPosition")
+        return DisplayLayout(
+            tabletAsMain: tabletAsMain,
+            mirrorMode: mirrorMode,
+            rememberLayout: rememberLayout,
+            positionX: hasPosition ? defaults.integer(forKey: keyPrefix + "positionX") : nil,
             positionY: hasPosition ? defaults.integer(forKey: keyPrefix + "positionY") : nil
         )
+    }
+
+    /// Store a layout captured from macOS's live arrangement.
+    func applyLayout(_ layout: DisplayLayout) {
+        if tabletAsMain != layout.tabletAsMain { tabletAsMain = layout.tabletAsMain }
+        if mirrorMode != layout.mirrorMode { mirrorMode = layout.mirrorMode }
+        if rememberLayout != layout.rememberLayout { rememberLayout = layout.rememberLayout }
+        applyPosition(from: layout)
+    }
+
+    private func applyPosition(from layout: DisplayLayout) {
+        if let position = layout.position {
+            save("positionX", position.x)
+            save("positionY", position.y)
+            save("hasPosition", true)
+        } else {
+            defaults.removeObject(forKey: keyPrefix + "hasPosition")
+        }
     }
 
     /// Make `profile` the current settings. Only changed values are assigned,
     /// so observers fire just for what actually differs.
     func apply(_ profile: ProfileSettings) {
+        isApplyingPresetOrProfile = true
+        defer {
+            presetSnapshot = presetValues
+            isApplyingPresetOrProfile = false
+        }
         if resolution != profile.resolution { resolution = profile.resolution }
         if refreshRate != profile.refreshRate { refreshRate = profile.refreshRate }
         if hiDPI != profile.hiDPI { hiDPI = profile.hiDPI }
         if rotation != profile.rotation { rotation = profile.rotation }
+        if dynamicOrientation != profile.dynamicOrientation { dynamicOrientation = profile.dynamicOrientation }
         if flipHorizontal != profile.flipHorizontal { flipHorizontal = profile.flipHorizontal }
         if flipVertical != profile.flipVertical { flipVertical = profile.flipVertical }
         if bitrate != profile.bitrate { bitrate = profile.bitrate }
         if quality != profile.quality { quality = profile.quality }
         if gamingBoost != profile.gamingBoost { gamingBoost = profile.gamingBoost }
+        if activePreset != profile.activePreset { activePreset = profile.activePreset }
         if touchEnabled != profile.touchEnabled { touchEnabled = profile.touchEnabled }
-        if let x = profile.positionX, let y = profile.positionY {
-            save("positionX", x)
-            save("positionY", y)
-            save("hasPosition", true)
-        } else {
-            defaults.removeObject(forKey: keyPrefix + "hasPosition")
+        if tabletAsMain != profile.tabletAsMain { tabletAsMain = profile.tabletAsMain }
+        if mirrorMode != profile.mirrorMode { mirrorMode = profile.mirrorMode }
+        if rememberLayout != profile.rememberLayout { rememberLayout = profile.rememberLayout }
+        if let preset = QuickPreset(rawValue: activePreset),
+           preset != .custom,
+           !settingsMatch(preset) {
+            activePreset = QuickPreset.custom.rawValue
         }
+        applyPosition(from: DisplayLayout(
+            tabletAsMain: profile.tabletAsMain,
+            mirrorMode: profile.mirrorMode,
+            rememberLayout: profile.rememberLayout,
+            positionX: profile.positionX,
+            positionY: profile.positionY
+        ))
+    }
+
+    /// Whether the live behaviour fields equal what `preset` promises.
+    /// Resolution and orientation are intentionally excluded: presets do not
+    /// own the physical shape of the tablet.
+    private func settingsMatch(_ preset: QuickPreset) -> Bool {
+        guard !hiDPI else { return false }
+        switch preset {
+        case .sharpText:
+            return refreshRate == 60 && bitrate == 1000 && quality == "medium" && !gamingBoost
+        case .light:
+            return refreshRate == 60 && bitrate == 300 && quality == "ultralow" && !gamingBoost
+        case .gaming:
+            return refreshRate == 120 && bitrate == 1000 && quality == "ultralow" && gamingBoost
+        case .custom:
+            return true
+        }
+    }
+
+    /// Apply a Quick setup choice in one batch. Resolution is deliberately
+    /// left alone — it is the physical shape the user picked above; presets
+    /// only change the streaming/display *behaviour* on top of it.
+    func applyQuickPreset(_ preset: QuickPreset) {
+        guard preset != .custom else {
+            activePreset = QuickPreset.custom.rawValue
+            return
+        }
+        isApplyingPresetOrProfile = true
+        defer {
+            presetSnapshot = presetValues
+            isApplyingPresetOrProfile = false
+        }
+        hiDPI = false
+        switch preset {
+        case .sharpText:
+            refreshRate = 60
+            bitrate = 1000
+            quality = "medium"
+            gamingBoost = false
+        case .light:
+            refreshRate = 60
+            bitrate = 300
+            quality = "ultralow"
+            gamingBoost = false
+        case .gaming:
+            refreshRate = 120
+            bitrate = 1000
+            quality = "ultralow"
+            gamingBoost = true
+        case .custom:
+            break
+        }
+        activePreset = preset.rawValue
     }
 
     struct ResolutionGroup: Identifiable {
@@ -1925,8 +2223,10 @@ class DisplaySettings: ObservableObject {
 
     func resetToDefaults() {
         let keys = ["resolution", "refreshRate", "hiDPI", "bitrate", "quality",
-                    "gamingBoost", "port", "rotation", "flipHorizontal", "flipVertical", "showAllResolutions",
-                    "customWidth", "customHeight", "touchEnabled", "autoStartStreamingOnLaunch", "startupMode"]
+                    "gamingBoost", "activePreset", "port", "rotation", "dynamicOrientation", "flipHorizontal", "flipVertical", "showAllResolutions",
+                    "customWidth", "customHeight", "touchEnabled", "autoStartStreamingOnLaunch", "startupMode",
+                    "tabletAsMain", "mirrorMode", "rememberLayout",
+                    "positionX", "positionY", "hasPosition"]
         for key in keys {
             defaults.removeObject(forKey: keyPrefix + key)
         }
@@ -1935,10 +2235,12 @@ class DisplaySettings: ObservableObject {
         refreshRate = 120  // Default: highest FPS
         hiDPI = false
         bitrate = 1000  // Default: 1000 Mbps
-        quality = "ultralow"  // Default: fastest encoding
+        quality = "medium"  // Sharp text at the same measured latency as Ultra Low
         gamingBoost = false
+        activePreset = QuickPreset.sharpText.rawValue
         port = 54321
         rotation = 0
+        dynamicOrientation = false
         flipHorizontal = false
         flipVertical = false
         showAllResolutions = false
@@ -1947,6 +2249,10 @@ class DisplaySettings: ObservableObject {
         touchEnabled = true
         autoStartStreamingOnLaunch = false
         startupMode = .usb
+        tabletAsMain = false
+        mirrorMode = false
+        mirrorTargetID = ""
+        rememberLayout = true
 
         print("Settings reset to defaults")
     }
@@ -1983,7 +2289,7 @@ class SettingsWindowController: NSWindowController, NSWindowDelegate {
             defer: false
         )
 
-        window.title = "Side Screen"
+        window.title = "Kyi Mal"
         window.titlebarAppearsTransparent = true
         window.backgroundColor = .windowBackgroundColor
         window.isMovableByWindowBackground = true
@@ -2095,7 +2401,7 @@ struct WirelessSection: View {
                     } else {
                         Text("Generating QR…").foregroundColor(.secondary)
                     }
-                    Text("Scan this QR from Side Screen Android (Wireless tab)")
+                    Text("Scan this QR from Kyi Mal Android (Wireless tab)")
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)

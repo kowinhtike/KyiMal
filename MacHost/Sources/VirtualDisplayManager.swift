@@ -9,6 +9,11 @@ class VirtualDisplayManager {
     private var displayDescriptor: CGVirtualDisplayDescriptor?
     private var displaySettings: CGVirtualDisplaySettings?
     private var screenParamsObserver: NSObjectProtocol?
+    /// The arrangement the user actually wants. Kept here so topology changes
+    /// re-assert intent instead of blindly forcing a physical main display.
+    private var desiredLayout = DisplayLayout.standard
+    private var isApplyingLayout = false
+    private var layoutCheckWorkItem: DispatchWorkItem?
 
     var displayID: CGDirectDisplayID? {
         return virtualDisplay?.displayID
@@ -105,12 +110,10 @@ class VirtualDisplayManager {
         registerScreenParamsObserver()
     }
 
-    /// Re-assert the physical-main invariant on every display-topology change:
-    /// WindowServer can re-adopt the virtual display as main from a remembered
-    /// arrangement at any point after creation (issue #39), not only during
-    /// the one-shot restore — e.g. when a physical display is hot-plugged.
-    /// Our own re-arrangement re-fires the notification, but the main-display
-    /// guard in ensurePhysicalDisplayStaysMain makes that pass a no-op.
+    /// Re-assert the user's layout after topology changes (hot-plug, wake,
+    /// WindowServer re-adopting a remembered arrangement). Debounced because
+    /// one CG reconfiguration fires several notifications, and skipped while
+    /// we are applying a layout ourselves.
     private func registerScreenParamsObserver() {
         guard screenParamsObserver == nil else { return }
         screenParamsObserver = NotificationCenter.default.addObserver(
@@ -118,7 +121,35 @@ class VirtualDisplayManager {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.ensurePhysicalDisplayStaysMain()
+            self?.scheduleLayoutCheck()
+        }
+    }
+
+    private func scheduleLayoutCheck() {
+        layoutCheckWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isApplyingLayout else { return }
+            self.enforceLayoutInvariant()
+        }
+        layoutCheckWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// Every geometry change goes through one session-scoped transaction.
+    /// Baking the virtual display into WindowServer's permanent prefs lets
+    /// the system re-adopt it as main on later startups (issue #39).
+    private func configureDisplay(_ body: (CGDisplayConfigRef) -> CGError, label: String) throws {
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else {
+            throw VirtualDisplayError.configurationFailed("Failed to begin display configuration")
+        }
+        let result = body(config)
+        guard result == .success else {
+            CGCancelDisplayConfiguration(config)
+            throw VirtualDisplayError.configurationFailed("\(label) failed: \(result.rawValue)")
+        }
+        guard CGCompleteDisplayConfiguration(config, .forSession) == .success else {
+            throw VirtualDisplayError.configurationFailed("Failed to commit display configuration")
         }
     }
 
@@ -152,73 +183,52 @@ class VirtualDisplayManager {
         )
     }
 
-    /// Enable mirror mode with main display
-    func enableMirrorMode() throws {
+    /// Physical display the tablet mirrors. Nil means "whichever physical
+    /// display is online first". Set by AppDelegate from the user's choice.
+    var mirrorTarget: CGDirectDisplayID?
+
+    /// Mirror a physical display. With no physical display online there is
+    /// nothing to mirror, so report it instead of silently doing nothing.
+    func enableMirrorMode(target: CGDirectDisplayID? = nil) throws {
         guard let display = virtualDisplay else {
             throw VirtualDisplayError.displayNotCreated
         }
-
-        let mainDisplay = CGMainDisplayID()
-
-        var config: CGDisplayConfigRef?
-        let beginResult = CGBeginDisplayConfiguration(&config)
-
-        guard beginResult == CGError.success, let config = config else {
-            throw VirtualDisplayError.configurationFailed("Failed to begin display configuration")
+        // A remembered target may belong to a display that has since been
+        // unplugged; fall back rather than mirroring into nothing.
+        let online = onlinePhysicalDisplays()
+        let requested = target ?? mirrorTarget
+        guard let mirrorTarget = requested.flatMap({ online.contains($0) ? $0 : nil }) ?? online.first else {
+            throw VirtualDisplayError.mirrorModeFailed("No physical display available to mirror")
         }
-
-        let mirrorResult = CGConfigureDisplayMirrorOfDisplay(
-            config,
-            display.displayID,
-            mainDisplay
-        )
-
-        if mirrorResult != CGError.success {
-            CGCancelDisplayConfiguration(config)
-            throw VirtualDisplayError.mirrorModeFailed("Failed to configure mirror mode: \(mirrorResult)")
-        }
-
-        let completeResult = CGCompleteDisplayConfiguration(config, .permanently)
-
-        if completeResult != CGError.success {
-            throw VirtualDisplayError.mirrorModeFailed("Failed to complete mirror configuration: \(completeResult)")
-        }
-
-        print("✅ Mirror mode enabled")
+        try configureDisplay({
+            CGConfigureDisplayMirrorOfDisplay($0, display.displayID, mirrorTarget)
+        }, label: "Mirror mode")
+        print("✅ Mirror mode enabled (mirroring display \(mirrorTarget))")
     }
 
-    /// Disable mirror mode (extend mode)
+    /// Disable mirror mode (extend mode).
     func disableMirrorMode() throws {
         guard let display = virtualDisplay else {
             throw VirtualDisplayError.displayNotCreated
         }
-
-        var config: CGDisplayConfigRef?
-        let beginResult = CGBeginDisplayConfiguration(&config)
-
-        guard beginResult == CGError.success, let config = config else {
-            throw VirtualDisplayError.configurationFailed("Failed to begin display configuration")
-        }
-
-        // Setting mirror to kCGNullDirectDisplay disables mirroring
-        let mirrorResult = CGConfigureDisplayMirrorOfDisplay(
-            config,
-            display.displayID,
-            CGDirectDisplayID(kCGNullDirectDisplay)
-        )
-
-        if mirrorResult != CGError.success {
-            CGCancelDisplayConfiguration(config)
-            throw VirtualDisplayError.mirrorModeFailed("Failed to disable mirror mode: \(mirrorResult)")
-        }
-
-        let completeResult = CGCompleteDisplayConfiguration(config, .permanently)
-
-        if completeResult != CGError.success {
-            throw VirtualDisplayError.mirrorModeFailed("Failed to complete configuration: \(completeResult)")
-        }
-
+        try configureDisplay({
+            // Setting mirror to kCGNullDirectDisplay disables mirroring.
+            CGConfigureDisplayMirrorOfDisplay($0, display.displayID, CGDirectDisplayID(kCGNullDirectDisplay))
+        }, label: "Extend mode")
         print("✅ Extend mode enabled (mirror disabled)")
+    }
+
+    func setMirrorMode(_ enabled: Bool) throws {
+        if enabled {
+            try enableMirrorMode()
+        } else {
+            try disableMirrorMode()
+        }
+    }
+
+    func isMirrored() -> Bool {
+        guard let displayID else { return false }
+        return CGDisplayIsInMirrorSet(displayID) != 0
     }
 
     /// Get current display position (origin)
@@ -228,79 +238,120 @@ class VirtualDisplayManager {
         return bounds.origin
     }
 
-    /// Set display position in arrangement
+    /// Set display position in arrangement (session-scoped on purpose).
     func setDisplayPosition(x: Int32, y: Int32) throws {
         guard let display = virtualDisplay else {
             throw VirtualDisplayError.displayNotCreated
         }
-
-        var config: CGDisplayConfigRef?
-        let beginResult = CGBeginDisplayConfiguration(&config)
-
-        guard beginResult == CGError.success, let config = config else {
-            throw VirtualDisplayError.configurationFailed("Failed to begin display configuration")
-        }
-
-        let originResult = CGConfigureDisplayOrigin(config, display.displayID, x, y)
-
-        if originResult != CGError.success {
-            CGCancelDisplayConfiguration(config)
-            throw VirtualDisplayError.configurationFailed("Failed to set display origin: \(originResult)")
-        }
-
-        // Session-scoped on purpose: position is persisted via UserDefaults, and
-        // baking the virtual display into WindowServer's permanent prefs lets the
-        // system re-adopt it as main on later startups (#39).
-        let completeResult = CGCompleteDisplayConfiguration(config, .forSession)
-
-        if completeResult != CGError.success {
-            throw VirtualDisplayError.configurationFailed("Failed to complete configuration: \(completeResult)")
-        }
-
+        try configureDisplay({
+            CGConfigureDisplayOrigin($0, display.displayID, x, y)
+        }, label: "Display origin")
         print("📍 Display position set to (\(x), \(y))")
     }
 
-    /// Save current display position to UserDefaults
-    func saveDisplayPosition() {
-        guard let position = getDisplayPosition() else { return }
-        let defaults = UserDefaults.standard
-        defaults.set(Int(position.x), forKey: "SideScreen_positionX")
-        defaults.set(Int(position.y), forKey: "SideScreen_positionY")
-        defaults.set(true, forKey: "SideScreen_hasPosition")
-        print("💾 Saved display position: (\(Int(position.x)), \(Int(position.y)))")
+    /// The arrangement macOS currently reports. Only the origin is read live:
+    /// main/mirror flags are explicit user choices, so capturing a momentary
+    /// state before the debounced invariant runs must not overwrite them.
+    /// The AppDelegate copies this into settings when the tablet leaves.
+    func currentLayout() -> DisplayLayout? {
+        guard let displayID else { return nil }
+        var layout = desiredLayout
+        let origin = CGDisplayBounds(displayID).origin
+        layout.positionX = Int(origin.x)
+        layout.positionY = Int(origin.y)
+        return layout
     }
 
-    /// Restore saved display position
-    func restoreDisplayPosition() {
-        // Run the main-display safety net on every path, including early
-        // returns: WindowServer can re-adopt the virtual display as main from
-        // its own remembered arrangement even when we restore nothing (#39).
-        defer { ensurePhysicalDisplayStaysMain() }
+    /// Publish what the user chose. Topology observers use this to re-assert
+    /// intent after a hot-plug instead of forcing a physical main display.
+    func setDesiredLayout(_ layout: DisplayLayout) {
+        desiredLayout = layout
+    }
 
-        let defaults = UserDefaults.standard
-        guard defaults.bool(forKey: "SideScreen_hasPosition") else {
-            print("📍 No saved display position found")
+    /// Put the tablet in the main slot and line physical displays up to its
+    /// right, so a headless or broken-screen Mac boots with the menu bar on
+    /// the display the user can actually see.
+    private func makeVirtualMain() {
+        guard let displayID else { return }
+        let physical = onlinePhysicalDisplays()
+        guard !physical.isEmpty else {
+            try? setDisplayPosition(x: 0, y: 0)
+            return
+        }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
+        var nextX = Int32(CGDisplayBounds(displayID).width)
+        for id in physical {
+            let width = Int32(CGDisplayBounds(id).width)
+            guard CGConfigureDisplayOrigin(config, id, nextX, 0) == .success else {
+                CGCancelDisplayConfiguration(config)
+                return
+            }
+            nextX += width
+        }
+        guard CGConfigureDisplayOrigin(config, displayID, 0, 0) == .success else {
+            CGCancelDisplayConfiguration(config)
+            return
+        }
+        if CGCompleteDisplayConfiguration(config, .forSession) == .success {
+            print("🖥️ Tablet kept as main display")
+        }
+    }
+
+    /// The original #39 safety net, now only used when the user has NOT asked
+    /// for the tablet to be main: a physical display owns slot (0,0).
+    private func makePhysicalMain(_ physical: [CGDirectDisplayID]) {
+        guard let displayID, let physicalMain = physical.first else { return }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
+        let physicalWidth = Int32(CGDisplayBounds(physicalMain).width)
+        guard CGConfigureDisplayOrigin(config, physicalMain, 0, 0) == .success,
+              CGConfigureDisplayOrigin(config, displayID, physicalWidth, 0) == .success else {
+            CGCancelDisplayConfiguration(config)
+            return
+        }
+        if CGCompleteDisplayConfiguration(config, .forSession) == .success {
+            print("🛟 Physical display restored as main — virtual display parked beside it")
+        }
+    }
+
+    /// Default placement before an arrangement was captured: beside the
+    /// current main display, never on top of it.
+    private func parkBesideMain() {
+        guard let displayID else { return }
+        let main = CGMainDisplayID()
+        if main == displayID {
+            try? setDisplayPosition(x: 0, y: 0)
+            return
+        }
+        try? setDisplayPosition(x: Int32(CGDisplayBounds(main).maxX), y: 0)
+    }
+
+    /// Apply a saved (or just chosen) layout exactly once at startup, after a
+    /// profile switch, or when the user presses Apply in Settings.
+    func restoreLayout(_ layout: DisplayLayout) {
+        desiredLayout = layout
+        isApplyingLayout = true
+        defer { isApplyingLayout = false }
+
+        // Mirroring changes topology, so settle it before placing origins.
+        if isMirrored() != layout.mirrorMode {
+            try? setMirrorMode(layout.mirrorMode)
+        }
+
+        // Being main is an explicit choice, independent of whether a precise
+        // dragged position is remembered.
+        if layout.tabletAsMain {
+            makeVirtualMain()
             return
         }
 
-        let x = defaults.integer(forKey: "SideScreen_positionX")
-        let y = defaults.integer(forKey: "SideScreen_positionY")
-
-        // A position saved while the tablet was the Mac's only screen is the
-        // main slot (0,0). Re-applying it with a physical display attached
-        // moves the menu bar and all input focus onto a screen that may not be
-        // visible anywhere — e.g. right after the tablet was unpaired (#39).
-        if x == 0 && y == 0 && !onlinePhysicalDisplays().isEmpty {
-            print("🛟 Skipping saved main-slot position — a physical display is attached")
+        guard layout.rememberLayout, let position = layout.position else {
+            parkBesideMain()
             return
         }
-
-        do {
-            try setDisplayPosition(x: Int32(x), y: Int32(y))
-            print("📍 Restored display position: (\(x), \(y))")
-        } catch {
-            print("⚠️  Failed to restore display position: \(error)")
-        }
+        try? setDisplayPosition(x: Int32(position.x), y: Int32(position.y))
+        print("📍 Restored display position: (\(position.x), \(position.y))")
     }
 
     /// Online displays other than this virtual display. Filters by the vendor
@@ -315,34 +366,26 @@ class VirtualDisplayManager {
         }
     }
 
-    /// Safety net for #39: whenever at least one physical display is online,
-    /// the main slot (0,0) must belong to a physical display, never to the
-    /// virtual one. Otherwise the menu bar, dock, and keyboard focus land on a
-    /// screen nobody can see, which presents as a completely unresponsive Mac.
-    /// No-ops in true headless operation (no physical display online).
-    func ensurePhysicalDisplayStaysMain() {
-        guard let displayID = displayID else { return }
-        guard CGMainDisplayID() == displayID,
-              let physicalMain = onlinePhysicalDisplays().first else { return }
+    /// Re-assert only the invariants WindowServer or a hot-plug can violate.
+    /// Exact user-dragged positions are deliberately NOT rewritten here, so
+    /// arranging displays in System Settings still works.
+    private func enforceLayoutInvariant() {
+        guard let displayID else { return }
+        let physical = onlinePhysicalDisplays()
+        guard !physical.isEmpty else { return } // true headless: tablet is main naturally
 
-        var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == CGError.success, let config = config else { return }
+        isApplyingLayout = true
+        defer { isApplyingLayout = false }
 
-        // Give the physical display the main slot and park the virtual display
-        // to its right.
-        let physicalWidth = Int32(CGDisplayBounds(physicalMain).width)
-        var result = CGConfigureDisplayOrigin(config, physicalMain, 0, 0)
-        if result == CGError.success {
-            result = CGConfigureDisplayOrigin(config, displayID, physicalWidth, 0)
-        }
-        guard result == CGError.success else {
-            CGCancelDisplayConfiguration(config)
-            print("⚠️  Failed to rearrange displays: \(result)")
-            return
+        let virtualIsMain = CGMainDisplayID() == displayID
+        if desiredLayout.tabletAsMain {
+            if !virtualIsMain { makeVirtualMain() }
+        } else if virtualIsMain {
+            makePhysicalMain(physical)
         }
 
-        if CGCompleteDisplayConfiguration(config, .forSession) == CGError.success {
-            print("🛟 Physical display restored as main — virtual display parked beside it")
+        if isMirrored() != desiredLayout.mirrorMode {
+            try? setMirrorMode(desiredLayout.mirrorMode)
         }
     }
 
@@ -371,6 +414,9 @@ class VirtualDisplayManager {
     /// Destroy the virtual display
     func destroyDisplay() {
         removeScreenParamsObserver()
+        layoutCheckWorkItem?.cancel()
+        layoutCheckWorkItem = nil
+        isApplyingLayout = false
         if virtualDisplay != nil {
             virtualDisplay = nil
             displayDescriptor = nil
@@ -381,6 +427,67 @@ class VirtualDisplayManager {
 
     deinit {
         destroyDisplay()
+    }
+}
+
+// MARK: - Mirror targets
+
+/// A physical display the tablet can mirror. Identified by its CoreGraphics
+/// UUID rather than its display ID, because display IDs are session-scoped and
+/// change on every reboot or hot-plug.
+struct MirrorTarget: Identifiable, Hashable {
+    let id: String
+    let displayID: CGDirectDisplayID
+    let name: String
+    let width: Int
+    let height: Int
+    let isBuiltIn: Bool
+
+    var label: String { "\(name) — \(width)×\(height)" }
+
+    /// Every online physical display, built-in first so the Mac's own panel
+    /// (the one a "touch screen" makes sense for) is the obvious choice.
+    static func all() -> [MirrorTarget] {
+        var online = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(32, &online, &count) == .success else { return [] }
+        let targets = online.prefix(Int(count)).compactMap { make(for: $0) }
+        return targets.sorted { lhs, rhs in
+            if lhs.isBuiltIn != rhs.isBuiltIn { return lhs.isBuiltIn }
+            return lhs.width * lhs.height > rhs.width * rhs.height
+        }
+    }
+
+    /// Resolve a stored UUID back to the display it belongs to right now.
+    /// Returns nil when the display is gone, so callers can fall back.
+    static func resolve(id: String?) -> CGDirectDisplayID? {
+        guard let id, !id.isEmpty else { return nil }
+        return all().first { $0.id == id }?.displayID
+    }
+
+    private static func make(for displayID: CGDirectDisplayID) -> MirrorTarget? {
+        // Skip our own virtual display: it registers vendor 0xEEEE.
+        guard CGDisplayVendorNumber(displayID) != 0xEEEE else { return nil }
+        var targetID = "display-\(displayID)"
+        if let unmanaged = CGDisplayCreateUUIDFromDisplayID(displayID) {
+            targetID = CFUUIDCreateString(nil, unmanaged.takeRetainedValue()) as String
+        }
+        let isBuiltIn = CGDisplayIsBuiltin(displayID) != 0
+        let size = ScreenCapture.physicalSize(for: displayID)
+        return MirrorTarget(
+            id: targetID,
+            displayID: displayID,
+            name: screenName(for: displayID) ?? (isBuiltIn ? "Built-in Display" : "External Display"),
+            width: size.width,
+            height: size.height,
+            isBuiltIn: isBuiltIn
+        )
+    }
+
+    private static func screenName(for displayID: CGDirectDisplayID) -> String? {
+        NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }?.localizedName
     }
 }
 

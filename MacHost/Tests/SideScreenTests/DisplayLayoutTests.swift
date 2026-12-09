@@ -1,0 +1,113 @@
+import Foundation
+import XCTest
+@testable import SideScreen
+
+/// Layout persistence must survive app restarts AND older saved profiles —
+/// a user upgrading must not lose the tablet they last connected.
+final class DisplayLayoutTests: XCTestCase {
+    private func decode<T: Decodable>(_ json: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    func testStandardLayoutIsUnchangedSafetyBehaviour() {
+        let layout = DisplayLayout.standard
+        XCTAssertFalse(layout.tabletAsMain)
+        XCTAssertFalse(layout.mirrorMode)
+        XCTAssertTrue(layout.rememberLayout)
+        XCTAssertNil(layout.position)
+    }
+
+    func testOldLayoutJSONDecodesWithDefaults() throws {
+        let layout: DisplayLayout = try decode(#"{"positionX":1440,"positionY":0}"#)
+        XCTAssertFalse(layout.tabletAsMain)
+        XCTAssertFalse(layout.mirrorMode)
+        XCTAssertTrue(layout.rememberLayout)
+        XCTAssertEqual(layout.position?.x, 1440)
+        XCTAssertEqual(layout.position?.y, 0)
+    }
+
+    func testLayoutRoundTrip() throws {
+        let layout = DisplayLayout(
+            tabletAsMain: true,
+            mirrorMode: true,
+            rememberLayout: true,
+            positionX: -1920,
+            positionY: 120
+        )
+        let data = try JSONEncoder().encode(layout)
+        let back = try JSONDecoder().decode(DisplayLayout.self, from: data)
+        XCTAssertEqual(back, layout)
+    }
+
+    /// Profiles written by versions before layout intent existed only had a
+    /// position. They must still load, with physical-display-main behaviour.
+    func testLegacyProfileSettingsDecode() throws {
+        let legacy = #"""
+        {"resolution":"1920x1200","refreshRate":60,"hiDPI":false,"rotation":0,
+         "flipHorizontal":false,"flipVertical":false,"bitrate":1000,"quality":"ultralow",
+         "gamingBoost":false,"touchEnabled":true,"positionX":2560,"positionY":0}
+        """#
+        let settings: ProfileSettings = try decode(legacy)
+        XCTAssertEqual(settings.resolution, "1920x1200")
+        XCTAssertEqual(settings.positionX, 2560)
+        XCTAssertFalse(settings.tabletAsMain)
+        XCTAssertFalse(settings.mirrorMode)
+        XCTAssertTrue(settings.rememberLayout)
+    }
+
+    func testProfileSettingsRoundTripKeepsLayout() throws {
+        var settings = ProfileSettings(
+            resolution: "2560x1600", refreshRate: 120, hiDPI: true, rotation: 90,
+            flipHorizontal: false, flipVertical: false, bitrate: 1500, quality: "high",
+            gamingBoost: false, touchEnabled: true, positionX: 0, positionY: 0
+        )
+        settings.tabletAsMain = true
+        settings.mirrorMode = true
+        settings.rememberLayout = false
+
+        let data = try JSONEncoder().encode(settings)
+        let back = try JSONDecoder().decode(ProfileSettings.self, from: data)
+        XCTAssertEqual(back, settings)
+    }
+
+    func testStorePersistsLayoutPerTablet() {
+        let suite = "DisplayLayoutTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = DeviceProfileStore(defaults: defaults)
+
+        var first = ProfileSettings(
+            resolution: "1920x1200", refreshRate: 60, hiDPI: false, rotation: 0,
+            flipHorizontal: false, flipVertical: false, bitrate: 1000, quality: "ultralow",
+            gamingBoost: false, touchEnabled: true, positionX: 0, positionY: 0
+        )
+        first.tabletAsMain = true
+        store.save(DeviceProfile(id: "tab-a", name: "A", lastConnected: Date(timeIntervalSince1970: 100), settings: first))
+
+        var second = first
+        second.tabletAsMain = false
+        second.mirrorMode = true
+        second.positionX = 1920
+        store.save(DeviceProfile(id: "tab-b", name: "B", lastConnected: Date(timeIntervalSince1970: 200), settings: second))
+
+        XCTAssertTrue(store.profile(id: "tab-a")?.settings.tabletAsMain == true)
+        XCTAssertFalse(store.profile(id: "tab-a")?.settings.mirrorMode == true)
+        XCTAssertEqual(store.profile(id: "tab-b")?.settings.positionX, 1920)
+        XCTAssertTrue(store.profile(id: "tab-b")?.settings.mirrorMode == true)
+    }
+
+    /// Layout flags must not force a display rebuild: only displayShape does.
+    func testDisplayShapeIgnoresLayoutIntent() {
+        var a = ProfileSettings(
+            resolution: "1920x1200", refreshRate: 60, hiDPI: false, rotation: 0,
+            flipHorizontal: false, flipVertical: false, bitrate: 1000, quality: "ultralow",
+            gamingBoost: false, touchEnabled: true, positionX: 0, positionY: 0
+        )
+        var b = a
+        b.tabletAsMain = true
+        b.mirrorMode = true
+        b.rememberLayout = false
+        b.positionX = 2560
+        XCTAssertEqual(a.displayShape, b.displayShape)
+    }
+}
