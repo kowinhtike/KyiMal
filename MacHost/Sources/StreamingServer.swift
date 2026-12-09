@@ -45,6 +45,13 @@ private enum WireMessage {
     /// flag in displayConfig. Consumed by hosts that know type 19; older hosts
     /// skip the payload like types 11/14/18.
     static let clientOrientationChanged: UInt8 = 19
+    /// Client→server, payload-free opt-in: "I can play streamed system audio".
+    /// Audio frames are sent ONLY to clients that sent this, because old
+    /// clients disconnect on unknown server message types.
+    static let clientSupportsAudio: UInt8 = 20
+    /// Server→client: 4-byte big-endian size, 8-byte big-endian nanosecond
+    /// timestamp, then interleaved Int16 stereo PCM at 48 kHz.
+    static let audioFrame: UInt8 = 21
 }
 
 private extension String {
@@ -264,6 +271,8 @@ class StreamingServer {
     private(set) var clientDecodeLimitTable: [Int: (width: Int, height: Int)]?
     /// Set when the client opts in via type 12. Gates desktopGeometry sends.
     private var clientSupportsDesktopGeometry = false
+    /// Set when the client opts in via type 20. Gates audio frame sends.
+    private var clientSupportsAudio = false
     /// Type 18 identity of the connected client, if it sent one.
     private var clientIdentity: DeviceIdentity?
     /// Name from the wireless auth handshake (nil over USB).
@@ -381,6 +390,7 @@ class StreamingServer {
         clientDecodeLimits = nil
         clientDecodeLimitTable = nil
         clientSupportsDesktopGeometry = false
+        clientSupportsAudio = false
         clientIdentity = nil
         handshakeDeviceName = nil
         startupPrepared = false
@@ -886,6 +896,13 @@ class StreamingServer {
                     if connectionReady { sendDesktopGeometry() }
                 }
 
+            case WireMessage.clientSupportsAudio:
+                consumeInputBytes(1)
+                if !clientSupportsAudio {
+                    clientSupportsAudio = true
+                    debugLog("Client can play streamed system audio")
+                }
+
             case WireMessage.clientOrientationChanged:
                 // Type + one high-bit byte: 0x80 | (rotation / 90).
                 guard inputBuffer.count >= 2 else { return }
@@ -1005,6 +1022,22 @@ class StreamingServer {
             let sendAge = DispatchTime.now().uptimeNanoseconds - timestamp
             self.updateStats(bytes: data.count, frameAgeNs: sendAge)
         }
+    }
+
+    /// Send one interleaved PCM block. Only called while the Mac's audio
+    /// toggle is on AND the client opted in, so neither side does any work
+    /// for screen-only sessions.
+    func sendAudioPCM(_ pcm: Data, timestamp: UInt64) {
+        guard clientSupportsAudio, let connection, !isStopped else { return }
+
+        var packet = Data(capacity: pcm.count + 21)
+        packet.append(WireMessage.audioFrame)
+        appendFrameSize(pcm.count, to: &packet)
+        var ts = timestamp.bigEndian
+        withUnsafeBytes(of: &ts) { packet.append(contentsOf: $0) }
+        packet.append(pcm)
+
+        connection.send(content: packet, completion: .contentProcessed { _ in })
     }
 
     private func makeFramePacket(_ data: Data, timestamp: UInt64, isKeyframe: Bool) -> Data {

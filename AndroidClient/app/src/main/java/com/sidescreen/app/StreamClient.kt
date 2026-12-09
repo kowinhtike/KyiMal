@@ -40,6 +40,9 @@ class StreamClient(
     var onDesktopSize: ((Int, Int) -> Unit)? = null
     var onStats: ((Double, Double) -> Unit)? = null
 
+    /** Interleaved Int16 stereo PCM at 48 kHz plus a nanosecond timestamp. */
+    var onAudioFrame: ((ByteArray, Long) -> Unit)? = null
+
     /** Invoked when the server confirms the stream codec (true = HEVC). */
     var onCodecSelected: ((Boolean) -> Unit)? = null
 
@@ -137,6 +140,7 @@ class StreamClient(
                 advertiseDesktopGeometrySupport() // Likewise
                 advertiseIdentity() // Likewise: the Mac picks this tablet's profile when type 8 lands
                 advertiseFrameMetadataSupport()
+                advertiseAudioSupport()
                 isConnected = true
                 lastKeyframeReceivedNs = 0L
                 synchronized(keyframeRequestLock) {
@@ -363,6 +367,7 @@ class StreamClient(
                 advertiseDesktopGeometrySupport() // Likewise
                 advertiseIdentity() // Likewise: the Mac picks this tablet's profile when type 8 lands
                 advertiseFrameMetadataSupport()
+                advertiseAudioSupport()
                 isConnected = true
                 diagLog("Wireless connected to $host:$port")
                 onConnectionStatus?.invoke(true)
@@ -398,6 +403,15 @@ class StreamClient(
             out.writeByte(MESSAGE_CLIENT_SUPPORTS_FRAME_METADATA)
             out.flush()
             diagLog("Advertised frame metadata support")
+        }
+    }
+
+    /** Payload-free opt-in. Old hosts log-and-ignore unknown type 20. */
+    private fun advertiseAudioSupport() {
+        outputStream?.let { out ->
+            out.writeByte(MESSAGE_CLIENT_SUPPORTS_AUDIO)
+            out.flush()
+            diagLog("Advertised system-audio playback support")
         }
     }
 
@@ -536,6 +550,18 @@ class StreamClient(
                             codecNegotiated = true
                             diagLog("Server selected codec: ${if (streamCodecIsHevc) "HEVC" else "H.264"}")
                             onCodecSelected?.invoke(streamCodecIsHevc)
+                        }
+
+                        MESSAGE_AUDIO_FRAME -> {
+                            val size = input.readInt()
+                            if (size <= 0 || size > 1_000_000) {
+                                Log.e(TAG, "Bad audio frame size: $size — disconnecting")
+                                break
+                            }
+                            val timestampNs = input.readLong()
+                            val pcm = ByteArray(size)
+                            input.readFully(pcm)
+                            onAudioFrame?.invoke(pcm, timestampNs)
                         }
 
                         else -> {
@@ -812,6 +838,8 @@ class StreamClient(
         private const val MESSAGE_CLIENT_DECODER_LIMIT_TABLE = 14
         private const val MESSAGE_CLIENT_IDENTITY = 18 // 15–17 reserved
         private const val MESSAGE_CLIENT_ORIENTATION_CHANGED = 19
+        private const val MESSAGE_CLIENT_SUPPORTS_AUDIO = 20
+        private const val MESSAGE_AUDIO_FRAME = 21
         private const val FRAME_FLAG_KEYFRAME = 1
         private const val KEYFRAME_REQUEST_FLAG_FORCE = 1
 

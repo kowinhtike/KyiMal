@@ -48,6 +48,9 @@ struct GestureThresholds {
 class AppDelegate: NSObject, NSApplicationDelegate {
     var streamingServer: StreamingServer?
     var screenCapture: ScreenCapture?
+    /// Independent audio-only SCStream. Nil whenever the audio toggle is off
+    /// or the server is stopped, so screen-only sessions do no audio work.
+    var audioCapture: AudioCapture?
     var virtualDisplayManager: VirtualDisplayManager?
     var settings = DisplaySettings()
     var settingsWindow: SettingsWindowController?
@@ -457,6 +460,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        settings.onStreamSystemAudioChanged = { [weak self] enabled in
+            guard let self else { return }
+            Task { @MainActor in
+                guard self.settings.isRunning else { return }
+                if enabled {
+                    self.startAudioCaptureIfNeeded()
+                } else {
+                    self.audioCapture?.stop()
+                    self.audioCapture = nil
+                    debugLog("System audio disabled — session is screen-only")
+                }
+            }
+        }
         settings.onApplyLayout = { [weak self] in
             guard let self, self.settings.isRunning else { return }
 
@@ -810,6 +826,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             try await server.start()
             startStreaming(to: server)
+            startAudioCaptureIfNeeded()
 
             await MainActor.run {
                 settings.isRunning = true
@@ -923,6 +940,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             gamingBoost: settings.gamingBoost,
             frameRate: settings.effectiveRefreshRate
         )
+    }
+
+    /// Audio is a completely separate stream. When the toggle is off this
+    /// returns immediately: no SCStream, no PCM conversion, no packets.
+    private func startAudioCaptureIfNeeded() {
+        guard settings.streamSystemAudio, audioCapture == nil else { return }
+
+        let capture = AudioCapture()
+        capture.onPCM = { [weak self] pcm, timestamp in
+            self?.streamingServer?.sendAudioPCM(pcm, timestamp: timestamp)
+        }
+        audioCapture = capture
+
+        let displayID = screenCapture?.capturedDisplayID ?? virtualDisplayManager?.displayID
+        Task { [weak self] in
+            do {
+                try await capture.start(displayID: displayID)
+            } catch {
+                guard let self else { return }
+                if self.audioCapture === capture { self.audioCapture = nil }
+                debugLog("❌ Audio capture failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     // MARK: - Per-tablet profiles
@@ -1076,10 +1116,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         streamingServer?.expectedPairingCode = nil
 
         screenCapture?.stopStreaming()
+        audioCapture?.stop()
         streamingServer?.stop()
         virtualDisplayManager?.destroyDisplay()
 
         screenCapture = nil
+        audioCapture = nil
         streamingServer = nil
         virtualDisplayManager = nil
         runningDisplayMode = nil

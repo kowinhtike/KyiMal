@@ -61,6 +61,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: PreferencesManager
     private var videoDecoder: VideoDecoder? = null
     private var streamClient: StreamClient? = null
+    /** Created only when the Mac actually sends audio; stopped on disconnect. */
+    private var audioPlayer: AudioPlayer? = null
 
     /** In-flight code-pairing attempt (issue #35); cancelled when its dialog closes. */
     private var pairingJob: Job? = null
@@ -483,6 +485,7 @@ class MainActivity : AppCompatActivity() {
         // decoder or flip the UI to "connected" mid-demo.
         streamClient?.disconnect()
         streamClient = null
+        stopAudioPlayback()
         videoDecoder?.release()
         videoDecoder = null
 
@@ -1372,6 +1375,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 } else {
                     stopPingTimer()
+                    stopAudioPlayback()
                     disableFullscreenMode()
                     resetOrientationToSensor()
                     binding.settingsPanel.visibility = View.VISIBLE
@@ -1402,6 +1406,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
+        streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
 
         streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical, dynamic ->
             mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic")
@@ -1648,6 +1653,7 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             // Stop ping timer
                             stopPingTimer()
+                            stopAudioPlayback()
 
                             // Exit fullscreen mode when disconnected
                             disableFullscreenMode()
@@ -1667,6 +1673,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
+                streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
 
                 streamClient?.onDesktopSize = { w, h ->
                     desktopWidth = w
@@ -1729,8 +1736,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The player is created lazily: a screen-only Mac never sends audio. */
+    private fun handleAudioFrame(pcm: ByteArray, timestampNs: Long) {
+        val player = audioPlayer ?: AudioPlayer(lifecycleScope) { message ->
+            mainDiag("Audio playback: $message")
+        }.also { audioPlayer = it }
+        player.start()
+        player.enqueue(pcm, timestampNs)
+    }
+
+    private fun stopAudioPlayback() {
+        audioPlayer?.stop()
+        audioPlayer = null
+    }
+
     private fun disconnect() {
         stopPingTimer()
+        stopAudioPlayback()
         orientationReportJob?.cancel()
         streamClient?.disconnect()
         // Reset display config so next connect defers decoder init until config arrives

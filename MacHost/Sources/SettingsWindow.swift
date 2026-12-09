@@ -1271,6 +1271,31 @@ struct SettingsView: View {
             }
         }
 
+        // Audio Control
+        FrostedGroupBox(title: "Audio Control", icon: "speaker.wave.2") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stream System Audio")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Play Mac sound on the tablet")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $settings.streamSystemAudio)
+                        .labelsHidden()
+                }
+
+                Text(settings.streamSystemAudio
+                     ? "System audio is captured on a separate stream. Microphone is not included."
+                     : "Screen only — no audio is captured, processed or sent.")
+                    .font(.system(size: 10))
+                    .foregroundColor(settings.streamSystemAudio ? .secondary : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
         FrostedGroupBox(title: "App", icon: "macwindow") {
             VStack(alignment: .leading, spacing: 12) {
                 appActionRow(title: "Restart Kyi Mal",
@@ -1901,6 +1926,15 @@ class DisplaySettings: ObservableObject {
     @Published var touchEnabled: Bool {
         didSet { save("touchEnabled", touchEnabled) }
     }
+    /// Stream the Mac's system audio to the tablet. Default on. Turning it
+    /// off stops the audio capture stream entirely — no buffers, no encoding,
+    /// no network packets — so the session stays screen-only.
+    @Published var streamSystemAudio: Bool {
+        didSet {
+            save("streamSystemAudio", streamSystemAudio)
+            onStreamSystemAudioChanged?(streamSystemAudio)
+        }
+    }
     @Published var connectionMode: ConnectionMode {
         didSet { save("connectionMode", connectionMode.rawValue) }
     }
@@ -1978,6 +2012,8 @@ class DisplaySettings: ObservableObject {
     }
 
     var onToggleServer: (() -> Void)?
+    /// Start/stop the separate audio capture stream without restarting video.
+    var onStreamSystemAudioChanged: ((Bool) -> Void)?
     /// Re-apply the chosen layout to the live virtual display without
     /// restarting the stream.
     var onApplyLayout: (() -> Void)?
@@ -2008,6 +2044,7 @@ class DisplaySettings: ObservableObject {
         self.customWidth = defaults.object(forKey: keyPrefix + "customWidth") as? Int ?? 1920
         self.customHeight = defaults.object(forKey: keyPrefix + "customHeight") as? Int ?? 1200
         self.touchEnabled = defaults.object(forKey: keyPrefix + "touchEnabled") as? Bool ?? true
+        self.streamSystemAudio = defaults.object(forKey: keyPrefix + "streamSystemAudio") as? Bool ?? true
         let modeRaw = defaults.string(forKey: keyPrefix + "connectionMode") ?? ConnectionMode.usb.rawValue
         self.connectionMode = ConnectionMode(rawValue: modeRaw) ?? .usb
         self.autoStartStreamingOnLaunch = defaults.object(forKey: keyPrefix + "autoStartStreamingOnLaunch") as? Bool ?? false
@@ -2248,7 +2285,7 @@ class DisplaySettings: ObservableObject {
     func resetToDefaults() {
         let keys = ["resolution", "refreshRate", "hiDPI", "bitrate", "quality",
                     "gamingBoost", "activePreset", "port", "rotation", "dynamicOrientation", "flipHorizontal", "flipVertical", "showAllResolutions",
-                    "customWidth", "customHeight", "touchEnabled", "autoStartStreamingOnLaunch", "startupMode",
+                    "customWidth", "customHeight", "touchEnabled", "streamSystemAudio", "autoStartStreamingOnLaunch", "startupMode",
                     "tabletAsMain", "mirrorMode", "rememberLayout",
                     "positionX", "positionY", "hasPosition"]
         for key in keys {
@@ -2271,6 +2308,7 @@ class DisplaySettings: ObservableObject {
         customWidth = 1920
         customHeight = 1200
         touchEnabled = true
+        streamSystemAudio = true
         autoStartStreamingOnLaunch = false
         startupMode = .usb
         tabletAsMain = false
