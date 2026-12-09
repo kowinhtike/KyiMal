@@ -68,4 +68,21 @@ struct DisplayLayout: Codable, Equatable {
         try values.encodeIfPresent(positionX, forKey: .positionX)
         try values.encodeIfPresent(positionY, forKey: .positionY)
     }
+
+    /// Runtime-only arrangement for a server that is up but has no tablet
+    /// streaming yet. The user's saved `tabletAsMain` choice is left intact;
+    /// only its application is deferred until a real client connects, so an
+    /// unattached virtual display never steals the main slot (menu bar, Dock
+    /// and new windows) from a Mac that still has a working screen.
+    ///
+    /// Mirror/Extend intent is preserved — this changes display ownership,
+    /// not whether the tablet is a clone or a separate desktop.
+    var parkedWhileWaitingForClient: DisplayLayout {
+        var parked = self
+        parked.tabletAsMain = false
+        parked.rememberLayout = false
+        parked.positionX = nil
+        parked.positionY = nil
+        return parked
+    }
 }

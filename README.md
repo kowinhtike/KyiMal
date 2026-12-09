@@ -49,6 +49,7 @@ It creates a true virtual display on macOS — drag windows onto the tablet like
 
 - **USB-C or wireless** — USB-C sets up `adb reverse` automatically; wireless pairs once with a QR code and auto-reconnects.
 - **True virtual display** — extend your Mac desktop onto the tablet, or mirror a display.
+- **Safe waiting display** — if the server starts before the tablet connects, the virtual display parks beside a physical screen instead of stealing the menu bar, Dock and new windows. The saved tablet-as-main layout applies only after a real client connects.
 - **Follow tablet position** — lay the tablet flat for a wide display, stand it upright for a tall one. The Mac reshapes the virtual display, restarts the server and the tablet reconnects automatically. Both sides must opt in.
 - **Quick setup** — one tap to choose Sharp text, Light, Gaming or full Customize. The selected preset is remembered per tablet.
 - **Touch input** — taps, scrolling, drag, long-press and two-finger gestures work on the virtual display.
@@ -120,13 +121,17 @@ Use 5 GHz WiFi when possible. To revoke a tablet, use **Reset Token (forget all)
 
 Turn on **Follow tablet position** in Mac Settings → Display and in the Android settings switch. When you rotate the tablet, the Mac changes the virtual display between landscape and portrait and the stream comes back automatically.
 
+### Waiting before a tablet connects
+
+If the Mac server starts first — after a reboot, or in Wireless mode before the Android app is opened — the virtual display stays parked beside the physical display. Your saved Extend/Mirror setting and tablet-as-main choice are untouched; once a tablet connects, the saved layout is applied. When it disconnects, the physical display becomes main again. On a truly headless Mac with no physical screen, the virtual display remains main so there is still somewhere to put windows.
+
 ### Screenless Mac rescue
 
 Once connected, open Android settings → **Mac**. The page shows the Mac's live health (permissions, server, USB bridge, stream, audio and last error). Tap **Apply rescue setup** to enable auto-start at login, USB startup, tablet-as-main, follow-tablet position, touch, tablet-only sound and the Sharp text preset in one command. The Mac restarts the stream once; after that, launching the app on the Mac is the only required action.
 
 The same page also carries a full remote settings editor. Values follow the Mac until you change them; tap **Apply to Mac** to send the edited preset, display shape, layout, streaming, audio, connection mode and startup settings. The Mac stays the source of truth for display arrangement: **Connection mode** changes the active USB/Wireless transport immediately, while **Startup mode** only decides which transport is used after the next login. A connection-mode change flushes the health acknowledgement first, then restarts the server by itself, so there is no manual restart button to find on a screenless Mac. Shape and layout changes also cause one restart, while bitrate/quality changes are applied live. Port and pairing tokens are intentionally not editable from here.
 
-When the Mac app is not running, use **Super connect** instead of guessing at the Mac. The first app launch asks for Screen Recording once, installs a tiny loopback-only wake helper and starts the server, so the tablet can cache its token from the health snapshot (**Apply rescue setup** also refreshes the helper). The helper launches Kyi Mal when it receives that token through `adb reverse`; auto-start brings the server up and the tablet reconnects. If the app is already running with a stopped server, reopening it through the helper also starts the server. The button is available on the Android Mac page and directly on the local home panel, so it remains reachable while the Mac server is stopped. A connected tablet instead sends a blind-safe start-server command (wire type 26) to the running app.
+When the Mac app is not running, use **Wait for Mac server** instead of guessing at the Mac. The first app launch asks for Screen Recording once, installs a tiny loopback-only wake helper and starts the server, so the tablet can cache its token from the health snapshot (**Apply rescue setup** also refreshes the helper). The helper launches Kyi Mal when it receives that token through `adb reverse`; auto-start brings the server up and the tablet reconnects. If the app is already running with a stopped server, reopening it through the helper also starts the server. The button is available on the Android Mac page and directly on the local home panel, so it remains reachable while the Mac server is stopped. A connected tablet instead sends a blind-safe start-server command (wire type 26) to the running app.
 
 ---
 

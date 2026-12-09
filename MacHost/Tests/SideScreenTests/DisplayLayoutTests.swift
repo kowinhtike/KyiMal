@@ -130,4 +130,47 @@ final class DisplayLayoutTests: XCTestCase {
 
         defaults.removePersistentDomain(forName: suiteName)
     }
+
+    /// A server waiting for its first tablet must park the virtual display
+    /// without losing the user's saved intent, including Mirror/Extend.
+    func testParkedLayoutDefersMainButKeepsSavedChoice() {
+        let saved = DisplayLayout(
+            tabletAsMain: true,
+            mirrorMode: true,
+            rememberLayout: true,
+            positionX: 1440,
+            positionY: 0
+        )
+
+        let parked = saved.parkedWhileWaitingForClient
+
+        XCTAssertFalse(parked.tabletAsMain)
+        XCTAssertFalse(parked.rememberLayout)
+        XCTAssertNil(parked.positionX)
+        XCTAssertNil(parked.positionY)
+        XCTAssertTrue(parked.mirrorMode)
+
+        XCTAssertTrue(saved.tabletAsMain)
+        XCTAssertTrue(saved.rememberLayout)
+        XCTAssertEqual(saved.position?.x, 1440)
+        XCTAssertEqual(saved.position?.y, 0)
+    }
+
+    /// The parked copy is runtime-only: DisplaySettings must still report the
+    /// saved tabletAsMain value after one is derived from it.
+    func testParkedLayoutDoesNotMutateDisplaySettings() {
+        let suiteName = "ParkedLayoutDefaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+
+        let settings = DisplaySettings(defaults: defaults)
+        settings.tabletAsMain = true
+        let parked = settings.currentLayout.parkedWhileWaitingForClient
+
+        XCTAssertFalse(parked.tabletAsMain)
+        XCTAssertTrue(settings.tabletAsMain)
+        XCTAssertTrue(settings.currentLayout.tabletAsMain)
+
+        defaults.removePersistentDomain(forName: suiteName)
+    }
 }

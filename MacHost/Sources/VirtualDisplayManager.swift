@@ -315,16 +315,25 @@ class VirtualDisplayManager {
         }
     }
 
-    /// Default placement before an arrangement was captured: beside the
-    /// current main display, never on top of it.
+    /// Default placement before an arrangement was captured, and the parking
+    /// spot while no tablet is streaming: beside the physical main display,
+    /// never owning the main slot itself. WindowServer can re-adopt a virtual
+    /// display as main from a previous session, so merely reading
+    /// `CGMainDisplayID()` here is not enough — when a physical screen exists,
+    /// explicitly move it back to (0,0) and park the virtual display beside it.
     private func parkBesideMain() {
         guard let displayID else { return }
-        let main = CGMainDisplayID()
-        if main == displayID {
+        let physical = onlinePhysicalDisplays()
+        guard !physical.isEmpty else {
+            // True headless: there is nothing to yield the main slot to.
             try? setDisplayPosition(x: 0, y: 0)
             return
         }
-        try? setDisplayPosition(x: Int32(CGDisplayBounds(main).maxX), y: 0)
+        if CGMainDisplayID() == displayID || CGDisplayBounds(displayID).origin.x == 0 {
+            makePhysicalMain(physical)
+            return
+        }
+        try? setDisplayPosition(x: Int32(CGDisplayBounds(CGMainDisplayID()).maxX), y: 0)
     }
 
     /// Apply a saved (or just chosen) layout exactly once at startup, after a

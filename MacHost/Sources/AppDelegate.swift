@@ -548,6 +548,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let beforeFlipH = settings.flipHorizontal
         let beforeFlipV = settings.flipVertical
         let beforeAutoStart = settings.autoStartStreamingOnLaunch
+        let beforeTabletAsMain = settings.tabletAsMain
         let beforeConnectionMode = settings.connectionMode
 
         if let presetRaw = string("preset"), let preset = QuickPreset(rawValue: presetRaw) {
@@ -616,6 +617,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let shapeChanged = settings.profileSettings.displayShape != beforeShape
         let layoutChanged = settings.displayMode != beforeDisplayMode
+        let tabletAsMainChanged = settings.tabletAsMain != beforeTabletAsMain
         let connectionModeChanged = settings.connectionMode != beforeConnectionMode
         let transformChanged = settings.rotation != beforeRotation ||
             settings.flipHorizontal != beforeFlipH ||
@@ -636,6 +638,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 quality: settings.effectiveQuality,
                 gamingBoost: settings.gamingBoost
             )
+        }
+
+        // A remote tabletAsMain edit is a layout intent, not a display rebuild.
+        // Apply it through the same client-aware path so it cannot strand the
+        // main slot when the tablet later disconnects.
+        if tabletAsMainChanged && !(settings.isRunning && (shapeChanged || layoutChanged || connectionModeChanged)) {
+            virtualDisplayManager?.restoreLayout(layoutForCurrentClient())
         }
 
         if settings.autoStartStreamingOnLaunch && !beforeAutoStart && !settings.isRunning {
@@ -806,7 +815,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let previousTarget = self.virtualDisplayManager?.mirrorTarget
             let resolvedTarget = MirrorTarget.resolve(id: self.settings.mirrorTargetID)
             self.virtualDisplayManager?.mirrorTarget = resolvedTarget
-            self.virtualDisplayManager?.restoreLayout(self.settings.currentLayout)
+            self.virtualDisplayManager?.restoreLayout(self.layoutForCurrentClient())
             self.captureAndSaveLayout()
             // Already mirrored, so restoreLayout leaves the set alone — moving
             // to another display needs the mirror re-applied explicitly.
@@ -1067,7 +1076,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 group.addTask { try? await Task.sleep(nanoseconds: 500_000_000) }
             }
 
-            manager.restoreLayout(settings.currentLayout)
+            manager.restoreLayout(layoutForCurrentClient())
             screenCapture = try await makeCapture(for: manager)
 
             // Setup server
@@ -1096,6 +1105,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.screenCapture?.requestKeyframeOrReplayCachedFrame(force: true)
                 Task { @MainActor in
                     self.settings.clientConnected = true
+                    // Only now is there a tablet that can actually see this
+                    // display, so the saved main-slot choice is safe to apply.
+                    self.virtualDisplayManager?.restoreLayout(self.settings.currentLayout)
+                    debugLog("Tablet connected — applying saved layout (tabletAsMain=\(self.settings.tabletAsMain))")
                 }
             }
             // The Mac speakers are muted only while a tablet that can play
@@ -1163,6 +1176,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self = self else { return }
                 Task { @MainActor in
                     self.settings.clientConnected = false
+                    // Give the main slot back to a physical screen while the
+                    // server keeps waiting; the saved choice stays untouched.
+                    self.virtualDisplayManager?.restoreLayout(self.layoutForCurrentClient())
                     self.closeActiveProfile()
                     // Final lastConnected snapshot at the disconnect moment, then
                     // freeze (currentWirelessDevice = nil stops the rolling update
@@ -1421,7 +1437,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 || target.tabletAsMain != current.tabletAsMain
                 || target.mirrorMode != current.mirrorMode
                 || target.rememberLayout != current.rememberLayout {
-                virtualDisplayManager?.restoreLayout(settings.currentLayout)
+                virtualDisplayManager?.restoreLayout(layoutForCurrentClient())
                 // A mirror switch moves the shareable display, so the running
                 // capture has to re-resolve its target.
                 if target.mirrorMode != current.mirrorMode {
@@ -1441,7 +1457,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         try createVirtualDisplay(on: manager)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        manager.restoreLayout(settings.currentLayout)
+        manager.restoreLayout(layoutForCurrentClient())
         let capture = try await makeCapture(for: manager)
         guard streamingServer === server else { return }
         screenCapture = capture
@@ -1500,6 +1516,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard self.settings.isRunning || self.isStartingServer else { return }
             self.settings.pairingCode = code
         }
+    }
+
+    /// The saved layout describes what should happen while a tablet is
+    /// streaming. Before the first real client — and after the last one leaves
+    /// — apply a parked copy instead, so the virtual display cannot take the
+    /// main slot while nobody can see it. Mirror/Extend is unchanged, and the
+    /// saved choice is never overwritten with this runtime-only variation.
+    private func layoutForCurrentClient() -> DisplayLayout {
+        let layout = settings.currentLayout
+        guard settings.clientConnected else {
+            debugLog("No tablet streaming — parking virtual display beside the main display")
+            return layout.parkedWhileWaitingForClient
+        }
+        return layout
     }
 
     /// Capture what macOS shows right now and store it both globally and in
