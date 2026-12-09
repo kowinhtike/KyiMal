@@ -110,4 +110,24 @@ final class DisplayLayoutTests: XCTestCase {
         b.positionX = 2560
         XCTAssertEqual(a.displayShape, b.displayShape)
     }
+
+    /// A brand-new Mac has no saved value: it must come up streaming so the
+    /// tablet can cache the wake token without any Mac-side clicking. An
+    /// explicitly saved false (existing users) must still win.
+    func testFreshInstallAutoStartsByDefault() {
+        let suiteName = "FreshInstallDefaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+
+        let fresh = DisplaySettings(defaults: defaults)
+        XCTAssertTrue(fresh.autoStartStreamingOnLaunch)
+        fresh.resetToDefaults()
+        XCTAssertTrue(fresh.autoStartStreamingOnLaunch)
+
+        defaults.set(false, forKey: "SideScreen_autoStartStreamingOnLaunch")
+        let existing = DisplaySettings(defaults: defaults)
+        XCTAssertFalse(existing.autoStartStreamingOnLaunch)
+
+        defaults.removePersistentDomain(forName: suiteName)
+    }
 }

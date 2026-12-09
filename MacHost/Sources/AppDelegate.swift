@@ -124,7 +124,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Check permissions. A blind auto-start must not raise a system modal
         // nobody can answer — the tablet will report the permission in health.
         Task {
-            let mayPrompt = !settings.autoStartStreamingOnLaunch
+            // A fresh install now auto-starts, so it must ask for Screen
+            // Recording once — otherwise auto-start silently fails. Later
+            // launches stay blind-safe even with auto-start enabled.
+            let firstRunKey = "SideScreen_didRequestInitialPermissions"
+            let isFirstRun = UserDefaults.standard.object(forKey: firstRunKey) as? Bool != true
+            if isFirstRun {
+                UserDefaults.standard.set(true, forKey: firstRunKey)
+            }
+            let mayPrompt = isFirstRun || !settings.autoStartStreamingOnLaunch
             await checkPermissions(requestPrompt: mayPrompt)
         }
 

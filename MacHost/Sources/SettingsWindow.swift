@@ -1914,7 +1914,7 @@ enum AudioOutputMode: String, CaseIterable, Identifiable {
 }
 
 class DisplaySettings: ObservableObject {
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private let keyPrefix = "SideScreen_"
 
     @Published var resolution: String {
@@ -2068,7 +2068,8 @@ class DisplaySettings: ObservableObject {
     /// Configure everything a display-less Mac needs in one action.
     var onEnableHeadless: (() -> Void)?
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.resolution = defaults.string(forKey: keyPrefix + "resolution") ?? "1920x1200"
         self.refreshRate = defaults.object(forKey: keyPrefix + "refreshRate") as? Int ?? 60  // Default: 60 — balanced for most tablets. 120 may saturate high-res panel pipelines.
         self.hiDPI = defaults.bool(forKey: keyPrefix + "hiDPI")
@@ -2103,7 +2104,10 @@ class DisplaySettings: ObservableObject {
         }
         let modeRaw = defaults.string(forKey: keyPrefix + "connectionMode") ?? ConnectionMode.usb.rawValue
         self.connectionMode = ConnectionMode(rawValue: modeRaw) ?? .usb
-        self.autoStartStreamingOnLaunch = defaults.object(forKey: keyPrefix + "autoStartStreamingOnLaunch") as? Bool ?? false
+        // A screenless Mac gets one action: launch the app. Fresh installs must
+        // therefore come up streaming on their own; an explicitly saved false
+        // still wins for existing users who turned it off.
+        self.autoStartStreamingOnLaunch = defaults.object(forKey: keyPrefix + "autoStartStreamingOnLaunch") as? Bool ?? true
         let startupRaw = defaults.string(forKey: keyPrefix + "startupMode") ?? modeRaw
         self.startupMode = ConnectionMode(rawValue: startupRaw) ?? .usb
         self.tabletAsMain = defaults.object(forKey: keyPrefix + "tabletAsMain") as? Bool ?? false
@@ -2365,7 +2369,7 @@ class DisplaySettings: ObservableObject {
         customHeight = 1200
         touchEnabled = true
         audioOutputMode = .tabletOnly
-        autoStartStreamingOnLaunch = false
+        autoStartStreamingOnLaunch = true
         startupMode = .usb
         tabletAsMain = false
         mirrorMode = false

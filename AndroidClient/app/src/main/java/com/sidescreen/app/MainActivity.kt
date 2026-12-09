@@ -735,7 +735,7 @@ class MainActivity : AppCompatActivity() {
         val target = wake ?: prefs.wakeToken?.let { MacStatusWire.WakeTarget(prefs.wakePort, it) }
         if (target == null) {
             android.widget.Toast
-                .makeText(this, "Run Apply rescue setup once on the Mac page", android.widget.Toast.LENGTH_LONG)
+                .makeText(this, "Launch Kyi Mal on Mac, grant Screen Recording once", android.widget.Toast.LENGTH_LONG)
                 .show()
             return
         }
