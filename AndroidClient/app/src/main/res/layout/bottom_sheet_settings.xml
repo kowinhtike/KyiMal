@@ -51,8 +51,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:checked="true"
-            app:thumbTint="#FFFFFF"
-            app:trackTint="#4CAF50" />
+            app:thumbTint="@color/switch_thumb_color"
+            app:trackTint="@color/switch_track_color" />
     </LinearLayout>
 
     <!-- Opacity Slider -->

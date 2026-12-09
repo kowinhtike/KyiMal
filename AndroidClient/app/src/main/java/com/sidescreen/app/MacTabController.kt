@@ -1,6 +1,8 @@
 package com.sidescreen.app
 
+import android.graphics.Color
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Spinner
 import android.widget.TextView
@@ -74,11 +76,9 @@ class MacTabController(
     private var isBinding = false
     private var userEdited = false
     private var awaitingAck = false
+    private val boundSpinnerPositions = mutableMapOf<Spinner, Int>()
 
-    private val resolutionAdapter =
-        ArrayAdapter(view.context, android.R.layout.simple_spinner_item, resolutionValues).apply {
-            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        }
+    private val resolutionAdapter = lightSpinnerAdapter(resolutionValues)
 
     init {
         presetSpinner.adapter = simpleAdapter(presetLabels)
@@ -120,7 +120,7 @@ class MacTabController(
                     position: Int,
                     id: Long,
                 ) {
-                    if (isBinding) return
+                    if (isBinding || boundSpinnerPositions[spinner] == position) return
                     userEdited = true
                     settingsStatus.text = "Unsaved changes on this tablet."
                     if (spinner === presetSpinner) applyPresetDefaults(position)
@@ -211,30 +211,30 @@ class MacTabController(
     private fun bindEditor(settings: MacStatusWire.MacSettings?) {
         isBinding = true
         if (settings == null) {
-            presetSpinner.setSelection(0)
-            rotationSpinner.setSelection(0)
-            refreshSpinner.setSelection(1)
-            bitrateSpinner.setSelection(3)
-            qualitySpinner.setSelection(2)
-            audioSpinner.setSelection(0)
-            startupSpinner.setSelection(0)
+            bindSelect(presetSpinner, 0)
+            bindSelect(resolutionSpinner, 0)
+            bindSelect(rotationSpinner, 0)
+            bindSelect(refreshSpinner, 1)
+            bindSelect(bitrateSpinner, 3)
+            bindSelect(qualitySpinner, 2)
+            bindSelect(audioSpinner, 0)
+            bindSelect(startupSpinner, 0)
             listOf(autoStartSwitch, dynamicSwitch, touchSwitch, tabletMainSwitch, mirrorSwitch,
                 hiDpiSwitch, gamingSwitch, flipHSwitch, flipVSwitch, rememberSwitch)
                 .forEach { it.isChecked = false }
-            settingsStatus.text = "Waiting for Mac settings…"
-            isBinding = false
+            finishBinding("Waiting for Mac settings…")
             return
         }
 
         ensureResolution(settings.resolution)
-        presetSpinner.setSelection(indexOf(presetValues, settings.preset, 0))
-        resolutionSpinner.setSelection(resolutionValues.indexOf(settings.resolution).coerceAtLeast(0))
-        rotationSpinner.setSelection(indexOf(rotationValues, settings.rotation, 0))
-        refreshSpinner.setSelection(indexOf(refreshValues, settings.refreshRate, 1))
-        bitrateSpinner.setSelection(indexOf(bitrateValues, settings.bitrate, 3))
-        qualitySpinner.setSelection(indexOf(qualityValues, settings.quality, 2))
-        audioSpinner.setSelection(indexOf(audioValues, settings.audioMode, 0))
-        startupSpinner.setSelection(indexOf(startupValues, settings.startupMode, 0))
+        bindSelect(presetSpinner, indexOf(presetValues, settings.preset, 0))
+        bindSelect(resolutionSpinner, resolutionValues.indexOf(settings.resolution).coerceAtLeast(0))
+        bindSelect(rotationSpinner, indexOf(rotationValues, settings.rotation, 0))
+        bindSelect(refreshSpinner, indexOf(refreshValues, settings.refreshRate, 1))
+        bindSelect(bitrateSpinner, indexOf(bitrateValues, settings.bitrate, 3))
+        bindSelect(qualitySpinner, indexOf(qualityValues, settings.quality, 2))
+        bindSelect(audioSpinner, indexOf(audioValues, settings.audioMode, 0))
+        bindSelect(startupSpinner, indexOf(startupValues, settings.startupMode, 0))
 
         autoStartSwitch.isChecked = settings.autoStart
         dynamicSwitch.isChecked = settings.dynamicOrientation
@@ -247,8 +247,25 @@ class MacTabController(
         flipVSwitch.isChecked = settings.flipVertical
         rememberSwitch.isChecked = settings.rememberLayout
 
-        settingsStatus.text = "Values follow the Mac until you edit them."
-        isBinding = false
+        finishBinding("Values follow the Mac until you edit them.")
+    }
+
+    private fun bindSelect(spinner: Spinner, position: Int) {
+        spinner.setSelection(position)
+        boundSpinnerPositions[spinner] = position
+    }
+
+    /**
+     * Spinners inside a GONE tab can deliver their setSelection callbacks only
+     * after the tab becomes visible. Clearing the edit flag on the next frame
+     * keeps those deferred callbacks from looking like a user edit.
+     */
+    private fun finishBinding(status: String) {
+        view.post {
+            isBinding = false
+            userEdited = false
+            settingsStatus.text = status
+        }
     }
 
     private fun applyPresetDefaults(position: Int) {
@@ -314,10 +331,27 @@ class MacTabController(
         }
     }
 
-    private fun simpleAdapter(items: Array<String>) =
-        ArrayAdapter(view.context, android.R.layout.simple_spinner_item, items).apply {
+    /**
+     * The dialog uses a dark card, so the platform's default spinner text is
+     * nearly invisible before a selection is made. Force white text on both
+     * the collapsed row and the dropdown row.
+     */
+    private fun lightSpinnerAdapter(items: List<String>) =
+        object : ArrayAdapter<String>(view.context, android.R.layout.simple_spinner_item, items) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getView(position, convertView, parent).apply {
+                    (this as? TextView)?.setTextColor(Color.WHITE)
+                }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getDropDownView(position, convertView, parent).apply {
+                    (this as? TextView)?.setTextColor(Color.WHITE)
+                }
+        }.apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
+
+    private fun simpleAdapter(items: Array<String>) = lightSpinnerAdapter(items.toList())
 
     private fun indexOf(values: Array<String>, value: String, fallback: Int) =
         values.indexOf(value).takeIf { it >= 0 } ?: fallback

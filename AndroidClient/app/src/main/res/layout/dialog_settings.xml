@@ -122,8 +122,8 @@
                 android:id="@+id/autoReconnectSwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                app:thumbTint="#FFFFFF"
-                app:trackTint="#4CAF50" />
+                app:thumbTint="@color/switch_thumb_color"
+                app:trackTint="@color/switch_track_color" />
         </LinearLayout>
 
         <!-- Follow tablet physical orientation -->
@@ -160,8 +160,8 @@
                 android:id="@+id/dynamicOrientationSwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                app:thumbTint="#FFFFFF"
-                app:trackTint="#4CAF50" />
+                app:thumbTint="@color/switch_thumb_color"
+                app:trackTint="@color/switch_track_color" />
         </LinearLayout>
 
         <!-- Show Stats Toggle -->
