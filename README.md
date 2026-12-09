@@ -105,7 +105,7 @@ cd AndroidClient && ./gradlew assembleDebug
 
 1. Connect the tablet to the Mac with USB-C.
 2. Launch **Kyi Mal** on the Mac; port forwarding is set up automatically.
-3. Open **Kyi Mal** on the tablet, stay on the **USB** tab and tap **Connect**.
+3. Open **Kyi Mal** on the tablet and stay on the **USB** tab — it connects automatically and retries until the Mac server is ready. Manual **Connect** appears only if auto-reconnect is turned off.
 4. Drag windows to the new display.
 
 ### Wireless mode

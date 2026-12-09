@@ -405,7 +405,7 @@
                 android:id="@+id/localSuperConnectButton"
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
-                android:text="SUPER CONNECT"
+                android:text="Wait for Mac server"
                 android:textSize="16sp"
                 android:textStyle="bold"
                 android:textColor="#000000"

@@ -174,9 +174,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * USB already retries every 3 s while auto-reconnect is on, so the manual
+     * Connect button would be a redundant no-op. Wi-Fi has its own Reconnect
+     * button in the wireless panel. Keep manual Connect only for the case
+     * where the user deliberately turned auto-reconnect off.
+     */
+    private fun updateUsbConnectVisibility() {
+        binding.connectButton.visibility = if (prefs.autoReconnect) View.GONE else View.VISIBLE
+    }
+
     private fun applyModeVisibility(mode: ConnectionMode) {
         binding.usbModeContent.visibility = if (mode == ConnectionMode.USB) View.VISIBLE else View.GONE
         binding.wirelessModeContent.visibility = if (mode == ConnectionMode.WIRELESS) View.VISIBLE else View.GONE
+        updateUsbConnectVisibility()
         // USB checklist polls 127.0.0.1:port every 2s via adb-reverse to verify Mac
         // server reachability. While in Wireless mode that probe creates loopback
         // connections that fight the wireless session for the Mac's single client
@@ -934,6 +945,7 @@ class MainActivity : AppCompatActivity() {
 
         autoReconnectSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.autoReconnect = isChecked
+            updateUsbConnectVisibility()
             if (isChecked) {
                 startAutoReconnectLoop()
             } else {
@@ -2115,6 +2127,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        updateUsbConnectVisibility()
         // Only nudge about updates while idle — never over a live stream or the demo.
         if (!isStreamingUi) appUpdater.checkForUpdate()
     }
