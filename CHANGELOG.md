@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Settings window can be dragged again.** The full-window blur view was swallowing mouse-downs; it no longer intercepts hit-testing, and the top band is now a native drag handle.
 - **Audio playback survives reconnects.** The Android AudioTrack is now released on its writer coroutine instead of the UI thread, avoiding “Unable to retrieve AudioTrack pointer” during disconnect/reconnect.
 - **No doubled audio on the Mac.** In Tablet only mode the Mac output is muted only while an audio-capable tablet is connected, and the original volume is restored on disconnect, stop, quit, or output-device change. ScreenCaptureKit captures the system mix before the output fader, so muting the speakers does not silence the stream.
+- **Quiet auto-reconnect on Android.** While the Mac server is not running, `adb reverse` still accepts the local socket, so the app used to switch to the streaming UI and immediately tear it down every 3 seconds. A connection now counts as ready only after displayConfig arrives; until then the home screen stays put and a throttled “Mac server not ready — retrying…” toast explains what is happening. The connection checklist no longer opens its own probe socket while auto-reconnect is on, so it cannot steal the Mac's single client slot.
 
 ---
 

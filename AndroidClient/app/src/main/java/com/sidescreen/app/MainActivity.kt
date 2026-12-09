@@ -101,6 +101,8 @@ class MainActivity : AppCompatActivity() {
     private var isConnected = false // Track connection state to prevent checklist conflicts
     private var autoConnectJob: Job? = null
     private var autoConnectInProgress = false
+    /** Throttle the retry toast: a toast every 3 s would be worse than the flicker. */
+    private var lastAutoFailureToastMs = 0L
 
     // Demo mode: plays a bundled clip so the app can be tried without a Mac
     private var demoPlayer: DemoPlayer? = null
@@ -652,6 +654,24 @@ class MainActivity : AppCompatActivity() {
             } catch (e: android.view.WindowManager.BadTokenException) {
                 mainDiag("showError failed — no window token: ${e.message}")
             }
+        }
+    }
+
+    /**
+     * Auto-reconnect keeps polling every 3 s while the Mac server is down.
+     * A failed attempt must not rebuild the disconnected UI — just tell the
+     * user once in a while, then try again silently.
+     */
+    private fun notifyAutoConnectFailure(detail: String = "Mac server not ready — retrying…") {
+        if (!autoConnectInProgress || isFinishing || isDestroyed) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoFailureToastMs < 10_000) return
+        lastAutoFailureToastMs = now
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            android.widget.Toast
+                .makeText(this, detail, android.widget.Toast.LENGTH_SHORT)
+                .show()
         }
     }
 
@@ -1345,6 +1365,7 @@ class MainActivity : AppCompatActivity() {
                 isConnected = connected
                 reviewPrompter.onConnectionChanged(connected)
                 if (connected) {
+                    lastAutoFailureToastMs = 0L
                     updateStatus("Connected - Streaming active")
                 } else {
                     updateStatus("Disconnected")
@@ -1565,16 +1586,48 @@ class MainActivity : AppCompatActivity() {
                 // would otherwise run AFTER the receive loop exits, i.e. AFTER
                 // disconnect, incorrectly transitioning back to CONNECTED.
             } catch (e: StreamClient.WirelessConnectError) {
-                if (!autoConnectInProgress) runOnUiThread {
-                    wirelessController.onConnectError(e)
+                if (autoConnectInProgress) {
+                    notifyAutoConnectFailure()
+                } else {
+                    runOnUiThread { wirelessController.onConnectError(e) }
                 }
             } catch (e: Exception) {
                 log("Wireless connect failed: ${e.message}")
-                if (!autoConnectInProgress) runOnUiThread {
-                    wirelessController.onConnectError(StreamClient.WirelessConnectError.NetworkUnreachable)
+                if (autoConnectInProgress) {
+                    notifyAutoConnectFailure()
+                } else {
+                    runOnUiThread {
+                        wirelessController.onConnectError(StreamClient.WirelessConnectError.NetworkUnreachable)
+                    }
                 }
             }
         }
+    }
+
+    /** Direct (user-tapped) connect failures keep the existing error dialog. */
+    private fun handleConnectFailure(
+        e: Exception,
+        port: Int,
+    ) {
+        val errorMessage =
+            when {
+                e.message?.contains("ECONNREFUSED") == true ->
+                    "Mac server is not running.\n\nPlease start KyiMal.app on your Mac first."
+
+                e.message?.contains("Network is unreachable") == true ->
+                    "Cannot reach Mac.\n\n" +
+                        "Make sure both devices are connected via USB cable and ADB reverse is configured."
+
+                e.message?.contains("timeout") == true ->
+                    "Connection timeout.\n\nCheck if Mac firewall is blocking port $port."
+
+                else ->
+                    "Connection failed: ${e.message}\n\n" +
+                        "Try:\n• Start KyiMal.app on Mac\n" +
+                        "• Check USB connection\n• Run: adb reverse tcp:$port tcp:$port"
+            }
+        updateStatus("Connection failed")
+        showError(errorMessage)
     }
 
     private fun connect(
@@ -1619,6 +1672,7 @@ class MainActivity : AppCompatActivity() {
                         reviewPrompter.onConnectionChanged(connected)
 
                         if (connected) {
+                            lastAutoFailureToastMs = 0L
                             updateStatus("Connected - Streaming active")
                         } else {
                             updateStatus("Disconnected")
@@ -1674,6 +1728,14 @@ class MainActivity : AppCompatActivity() {
 
                 streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
                 streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
+                streamClient?.onConnectionFailed = { e ->
+                    if (autoConnectInProgress) {
+                        mainDiag("auto-connect retry — ${e.message ?: "connection failed"}")
+                        notifyAutoConnectFailure()
+                    } else {
+                        handleConnectFailure(e, port)
+                    }
+                }
 
                 streamClient?.onDesktopSize = { w, h ->
                     desktopWidth = w
@@ -1709,29 +1771,13 @@ class MainActivity : AppCompatActivity() {
 
                 streamClient?.connect()
             } catch (e: Exception) {
-                val errorMessage =
-                    when {
-                        e.message?.contains("ECONNREFUSED") == true -> {
-                            "Mac server is not running.\n\nPlease start KyiMal.app on your Mac first."
-                        }
-
-                        e.message?.contains("Network is unreachable") == true -> {
-                            "Cannot reach Mac.\n\n" +
-                                "Make sure both devices are connected via USB cable and ADB reverse is configured."
-                        }
-
-                        e.message?.contains("timeout") == true -> {
-                            "Connection timeout.\n\nCheck if Mac firewall is blocking port $port."
-                        }
-
-                        else -> {
-                            "Connection failed: ${e.message}\n\n" +
-                                "Try:\n• Start KyiMal.app on Mac\n" +
-                                "• Check USB connection\n• Run: adb reverse tcp:$port tcp:$port"
-                        }
-                    }
-                updateStatus("Connection failed")
-                showError(errorMessage)
+                // Defensive: StreamClient normally reports through
+                // onConnectionFailed. Keep direct failures visible either way.
+                if (autoConnectInProgress) {
+                    notifyAutoConnectFailure()
+                } else {
+                    handleConnectFailure(e, port)
+                }
             }
         }
     }
@@ -1988,6 +2034,17 @@ class MainActivity : AppCompatActivity() {
             checklistHandler.removeCallbacks(it)
         }
 
+        // With auto-reconnect on, the retry loop already knows the server
+        // state. A separate socket probe would steal the Mac's single client
+        // slot and knock the real session offline every two seconds.
+        if (prefs.autoReconnect) {
+            checklistRunnable = null
+            // Populate the real device checks once, but skip the socket probe
+            // inside updateChecklist() (it must never steal the stream slot).
+            updateChecklist()
+            return
+        }
+
         checklistRunnable =
             object : Runnable {
                 override fun run() {
@@ -2032,7 +2089,14 @@ class MainActivity : AppCompatActivity() {
         val isUsbConnected = usbManager.deviceList.isNotEmpty() || isCharging()
         updateChecklistItem(binding.checkUsbConnected, isUsbConnected)
 
-        // Check Mac Server (try to connect to port)
+        // Check Mac Server. With auto-reconnect on, never open a probe socket:
+        // adb reverse accepts it locally and it can replace the live stream.
+        if (prefs.autoReconnect) {
+            updateChecklistItem(binding.checkMacServer, isConnected)
+            updateMainStatus(isConnected)
+            return
+        }
+
         lifecycleScope.launch(Dispatchers.IO) {
             // Double-check connection state before socket test
             if (isConnected) return@launch

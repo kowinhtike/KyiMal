@@ -40,6 +40,19 @@ class StreamClient(
     var onDesktopSize: ((Int, Int) -> Unit)? = null
     var onStats: ((Double, Double) -> Unit)? = null
 
+    /// Fired when a connection attempt fails before it ever reaches the
+    /// streaming state. Kept separate from [onConnectionStatus] so an
+    /// auto-reconnect retry cannot trigger the full "disconnected" UI teardown
+    /// (fullscreen exit, orientation reset, settings panel rebuild) every 3 s.
+    var onConnectionFailed: ((Exception) -> Unit)? = null
+
+    /// True once the Mac sent displayConfig (type 1). Before that, a socket
+    /// close is just a failed attempt — often adb reverse accepting the local
+    /// connection while the Mac server is not running at all.
+    private var displayConfigReceived = false
+    private var connectionReported = false
+    private var streamingReported = false
+
     /** Interleaved Int16 stereo PCM at 48 kHz plus a nanosecond timestamp. */
     var onAudioFrame: ((ByteArray, Long) -> Unit)? = null
 
@@ -125,6 +138,7 @@ class StreamClient(
 
     suspend fun connect() =
         withContext(Dispatchers.IO) {
+            resetConnectionState()
             try {
                 socket =
                     Socket(host, port).apply {
@@ -147,13 +161,17 @@ class StreamClient(
                     lastKeyframeRequestNs = 0L
                 }
 
-                diagLog("Connected to $host:$port")
-                onConnectionStatus?.invoke(true)
-
+                diagLog("Connected to $host:$port — waiting for display config")
                 receiveData()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Connection error", e)
-                onConnectionStatus?.invoke(false)
+                // A failed *attempt* is not a dropped stream. Let the owner show
+                // a lightweight toast instead of tearing the UI down each retry.
+                if (onConnectionFailed != null) {
+                    onConnectionFailed?.invoke(e)
+                } else {
+                    onConnectionStatus?.invoke(false)
+                }
                 cleanup()
             }
         }
@@ -302,6 +320,7 @@ class StreamClient(
         token: ByteArray,
         deviceName: String,
     ) = withContext(Dispatchers.IO) {
+        resetConnectionState()
         Log.i(TAG, "connectWireless: trying $host:$port (device=$deviceName, token bytes=${token.size})")
 
         val s = openWirelessSocket()
@@ -369,8 +388,7 @@ class StreamClient(
                 advertiseFrameMetadataSupport()
                 advertiseAudioSupport()
                 isConnected = true
-                diagLog("Wireless connected to $host:$port")
-                onConnectionStatus?.invoke(true)
+                diagLog("Wireless connected to $host:$port — waiting for display config")
                 receiveData()
             }
             AuthHandshake.ResponseStatus.INVALID_TOKEN -> {
@@ -526,7 +544,15 @@ class StreamClient(
                             val flipVertical = flags and 2 == 2
                             val dynamicOrientation = flags and 4 == 4
                             diagLog("Display config: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamicOrientation")
+                            displayConfigReceived = true
                             onDisplaySize?.invoke(width, height, rotation, flipHorizontal, flipVertical, dynamicOrientation)
+                            if (!streamingReported) {
+                                streamingReported = true
+                                // Only now is there a usable stream. A bare TCP
+                                // accept (adb reverse can do that with no Mac
+                                // server) must not switch the app to fullscreen.
+                                onConnectionStatus?.invoke(true)
+                            }
                         }
 
                         5 -> { // Pong response — measure round-trip latency
@@ -578,7 +604,8 @@ class StreamClient(
                     Log.e(TAG, "❌ Read error", e)
                 }
             } finally {
-                disconnect()
+                cleanup()
+                reportConnectionEnd(natural = true)
             }
         }
 
@@ -785,8 +812,37 @@ class StreamClient(
     fun disconnect() {
         isConnected = false
         cleanup()
-        onConnectionStatus?.invoke(false)
+        // Explicit user disconnect is always a real state change, even if the
+        // Mac never sent displayConfig.
+        reportConnectionEnd(natural = false)
         Log.d(TAG, "Disconnected")
+    }
+
+    private fun resetConnectionState() {
+        displayConfigReceived = false
+        connectionReported = false
+        streamingReported = false
+    }
+
+    /**
+     * A socket that closes before displayConfig never became a usable stream.
+     * Report it as a failed attempt so the owner can show a toast and keep the
+     * home UI intact; only a real streaming session reports disconnected.
+     */
+    private fun reportConnectionEnd(
+        natural: Boolean,
+        error: Exception? = null,
+    ) {
+        if (connectionReported) return
+        connectionReported = true
+        isConnected = false
+        if (!natural || displayConfigReceived) {
+            onConnectionStatus?.invoke(false)
+        } else {
+            onConnectionFailed?.invoke(
+                error ?: IOException("Connection closed before display config arrived"),
+            )
+        }
     }
 
     private fun cleanup() {
