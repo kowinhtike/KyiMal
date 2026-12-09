@@ -1057,6 +1057,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // desktop (main or beside the Mac); in mirror mode it is a clone of
             // the chosen physical panel. Touch works the same in both.
             let manager = VirtualDisplayManager()
+            manager.onArrangementChanged = { [weak self] in
+                Task { @MainActor in self?.captureAndSaveLayout() }
+            }
             virtualDisplayManager = manager
             try createVirtualDisplay(on: manager)
             runningDisplayMode = settings.displayMode
@@ -1175,11 +1178,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             streamingServer?.onClientDisconnected = { [weak self] in
                 guard let self = self else { return }
                 Task { @MainActor in
+                    // Save the arrangement the user actually saw while the
+                    // tablet was connected, BEFORE parking it. Parking is a
+                    // runtime-only waiting state and must never become the
+                    // remembered layout.
+                    self.closeActiveProfile()
                     self.settings.clientConnected = false
                     // Give the main slot back to a physical screen while the
                     // server keeps waiting; the saved choice stays untouched.
                     self.virtualDisplayManager?.restoreLayout(self.layoutForCurrentClient())
-                    self.closeActiveProfile()
                     // Final lastConnected snapshot at the disconnect moment, then
                     // freeze (currentWirelessDevice = nil stops the rolling update
                     // in refreshStatusIndicators).
@@ -1534,15 +1541,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Capture what macOS shows right now and store it both globally and in
     /// the active tablet's profile, so the next connect starts from here.
+    ///
+    /// Only a connected tablet's arrangement is real user layout. While the
+    /// server is merely waiting, the virtual display is parked beside a
+    /// physical screen; persisting that would silently replace the remembered
+    /// arrangement with a runtime-only waiting position.
     private func captureAndSaveLayout() {
-        guard var layout = virtualDisplayManager?.currentLayout() else { return }
-        // The flags are what the user chose in Settings; only the origin is
-        // observed from macOS. Keeping both separate avoids losing an intent
-        // that WindowServer has not had time to apply yet.
-        layout.tabletAsMain = settings.tabletAsMain
-        layout.mirrorMode = settings.mirrorMode
-        layout.rememberLayout = settings.rememberLayout
-        settings.applyLayout(layout)
+        guard let manager = virtualDisplayManager else { return }
+        if settings.clientConnected, var layout = manager.currentLayout() {
+            // The flags are what the user chose in Settings; only the origin
+            // is observed from macOS. Keeping them separate avoids losing an
+            // intent WindowServer has not had time to apply yet.
+            layout.tabletAsMain = settings.tabletAsMain
+            layout.mirrorMode = settings.mirrorMode
+            layout.rememberLayout = settings.rememberLayout
+            settings.applyLayout(layout)
+        }
         syncCurrentProfile()
     }
 

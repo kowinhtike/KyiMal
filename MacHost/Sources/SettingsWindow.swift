@@ -2144,6 +2144,24 @@ class DisplaySettings: ObservableObject {
         defaults.set(value, forKey: keyPrefix + key)
     }
 
+    /// Full macOS arrangement (tablet + physical displays) captured while a
+    /// tablet was streaming. Stored as JSON so the whole set is restored as
+    /// one unit; older installs simply have no value here.
+    var savedArrangement: DisplayArrangement? {
+        get {
+            guard let data = defaults.data(forKey: keyPrefix + "arrangement") else { return nil }
+            return try? JSONDecoder().decode(DisplayArrangement.self, from: data)
+        }
+        set {
+            guard let newValue else {
+                defaults.removeObject(forKey: keyPrefix + "arrangement")
+                return
+            }
+            guard let data = try? JSONEncoder().encode(newValue) else { return }
+            defaults.set(data, forKey: keyPrefix + "arrangement")
+        }
+    }
+
     /// The tablet-specific slice of the settings, including the layout
     /// VirtualDisplayManager last captured (same `SideScreen_` keys).
     var profileSettings: ProfileSettings {
@@ -2162,6 +2180,7 @@ class DisplaySettings: ObservableObject {
             touchEnabled: touchEnabled,
             positionX: hasPosition ? defaults.integer(forKey: keyPrefix + "positionX") : nil,
             positionY: hasPosition ? defaults.integer(forKey: keyPrefix + "positionY") : nil,
+            arrangement: rememberLayout ? savedArrangement : nil,
             tabletAsMain: tabletAsMain,
             mirrorMode: mirrorMode,
             rememberLayout: rememberLayout,
@@ -2178,7 +2197,8 @@ class DisplaySettings: ObservableObject {
             mirrorMode: mirrorMode,
             rememberLayout: rememberLayout,
             positionX: hasPosition ? defaults.integer(forKey: keyPrefix + "positionX") : nil,
-            positionY: hasPosition ? defaults.integer(forKey: keyPrefix + "positionY") : nil
+            positionY: hasPosition ? defaults.integer(forKey: keyPrefix + "positionY") : nil,
+            arrangement: rememberLayout ? savedArrangement : nil
         )
     }
 
@@ -2188,6 +2208,9 @@ class DisplaySettings: ObservableObject {
         if mirrorMode != layout.mirrorMode { mirrorMode = layout.mirrorMode }
         if rememberLayout != layout.rememberLayout { rememberLayout = layout.rememberLayout }
         applyPosition(from: layout)
+        // A captured layout carries the whole arrangement; explicit settings
+        // changes carry no arrangement and must not erase the saved one.
+        if let arrangement = layout.arrangement { savedArrangement = arrangement }
     }
 
     private func applyPosition(from layout: DisplayLayout) {
@@ -2223,6 +2246,7 @@ class DisplaySettings: ObservableObject {
         if tabletAsMain != profile.tabletAsMain { tabletAsMain = profile.tabletAsMain }
         if mirrorMode != profile.mirrorMode { mirrorMode = profile.mirrorMode }
         if rememberLayout != profile.rememberLayout { rememberLayout = profile.rememberLayout }
+        if let arrangement = profile.arrangement { savedArrangement = arrangement }
         if let preset = QuickPreset(rawValue: activePreset),
            preset != .custom,
            !settingsMatch(preset) {
@@ -2347,7 +2371,7 @@ class DisplaySettings: ObservableObject {
                     "gamingBoost", "activePreset", "port", "rotation", "dynamicOrientation", "flipHorizontal", "flipVertical", "showAllResolutions",
                     "customWidth", "customHeight", "touchEnabled", "audioOutputMode", "streamSystemAudio", "autoStartStreamingOnLaunch", "startupMode",
                     "tabletAsMain", "mirrorMode", "rememberLayout",
-                    "positionX", "positionY", "hasPosition"]
+                    "positionX", "positionY", "hasPosition", "arrangement"]
         for key in keys {
             defaults.removeObject(forKey: keyPrefix + key)
         }

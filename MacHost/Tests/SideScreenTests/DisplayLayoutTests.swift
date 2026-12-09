@@ -9,6 +9,17 @@ final class DisplayLayoutTests: XCTestCase {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
     }
 
+    private func sampleArrangement() -> DisplayArrangement {
+        DisplayArrangement(
+            placements: [
+                .init(identifier: DisplayArrangement.virtualIdentifier, originX: 0, originY: 0),
+                .init(identifier: "monitor-uuid", originX: 1920, originY: 0),
+                .init(identifier: "macbook-uuid", originX: 3840, originY: 0)
+            ],
+            mainIdentifier: DisplayArrangement.virtualIdentifier
+        )
+    }
+
     func testStandardLayoutIsUnchangedSafetyBehaviour() {
         let layout = DisplayLayout.standard
         XCTAssertFalse(layout.tabletAsMain)
@@ -32,11 +43,16 @@ final class DisplayLayoutTests: XCTestCase {
             mirrorMode: true,
             rememberLayout: true,
             positionX: -1920,
-            positionY: 120
+            positionY: 120,
+            arrangement: sampleArrangement()
         )
         let data = try JSONEncoder().encode(layout)
         let back = try JSONDecoder().decode(DisplayLayout.self, from: data)
         XCTAssertEqual(back, layout)
+        XCTAssertEqual(back.arrangement?.placements.map(\.identifier), [
+            DisplayArrangement.virtualIdentifier, "monitor-uuid", "macbook-uuid"
+        ])
+        XCTAssertEqual(back.arrangement?.mainIdentifier, DisplayArrangement.virtualIdentifier)
     }
 
     /// Profiles written by versions before layout intent existed only had a
@@ -64,6 +80,7 @@ final class DisplayLayoutTests: XCTestCase {
         settings.tabletAsMain = true
         settings.mirrorMode = true
         settings.rememberLayout = false
+        settings.arrangement = sampleArrangement()
 
         let data = try JSONEncoder().encode(settings)
         let back = try JSONDecoder().decode(ProfileSettings.self, from: data)
@@ -139,7 +156,8 @@ final class DisplayLayoutTests: XCTestCase {
             mirrorMode: true,
             rememberLayout: true,
             positionX: 1440,
-            positionY: 0
+            positionY: 0,
+            arrangement: sampleArrangement()
         )
 
         let parked = saved.parkedWhileWaitingForClient
@@ -148,10 +166,12 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertFalse(parked.rememberLayout)
         XCTAssertNil(parked.positionX)
         XCTAssertNil(parked.positionY)
+        XCTAssertNil(parked.arrangement)
         XCTAssertTrue(parked.mirrorMode)
 
         XCTAssertTrue(saved.tabletAsMain)
         XCTAssertTrue(saved.rememberLayout)
+        XCTAssertNotNil(saved.arrangement)
         XCTAssertEqual(saved.position?.x, 1440)
         XCTAssertEqual(saved.position?.y, 0)
     }
@@ -170,6 +190,46 @@ final class DisplayLayoutTests: XCTestCase {
         XCTAssertFalse(parked.tabletAsMain)
         XCTAssertTrue(settings.tabletAsMain)
         XCTAssertTrue(settings.currentLayout.tabletAsMain)
+
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    /// The full arrangement is saved globally and per tablet. Explicit
+    /// settings edits carry no arrangement and must not erase the remembered
+    /// physical-display order.
+    func testDisplaySettingsKeepsFullArrangement() {
+        let suiteName = "ArrangementDefaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+
+        let settings = DisplaySettings(defaults: defaults)
+        XCTAssertNil(settings.currentLayout.arrangement)
+
+        let arrangement = sampleArrangement()
+        settings.applyLayout(DisplayLayout(
+            tabletAsMain: true,
+            mirrorMode: false,
+            rememberLayout: true,
+            positionX: 0,
+            positionY: 0,
+            arrangement: arrangement
+        ))
+
+        XCTAssertEqual(settings.currentLayout.arrangement, arrangement)
+        XCTAssertEqual(settings.profileSettings.arrangement, arrangement)
+
+        // A settings-only change has no arrangement; the saved one survives.
+        settings.applyLayout(DisplayLayout(
+            tabletAsMain: false,
+            mirrorMode: false,
+            rememberLayout: true,
+            positionX: 1920,
+            positionY: 0
+        ))
+        XCTAssertEqual(settings.currentLayout.arrangement, arrangement)
+
+        settings.resetToDefaults()
+        XCTAssertNil(settings.savedArrangement)
 
         defaults.removePersistentDomain(forName: suiteName)
     }

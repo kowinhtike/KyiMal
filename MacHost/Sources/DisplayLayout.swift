@@ -1,5 +1,27 @@
 import Foundation
 
+/// The exact arrangement of every online display, keyed by stable identity
+/// rather than by the session-scoped CoreGraphics display ID. `positionX/Y`
+/// only remembers where the tablet was; this remembers where the physical
+/// displays sat around it too, so an Extend arrangement the user tuned in
+/// System Settings survives a server restart instead of being recomputed in
+/// hot-plug order.
+struct DisplayArrangement: Codable, Equatable {
+    /// The tablet's virtual display gets a role key: its CG UUID changes every
+    /// time the server creates it.
+    static let virtualIdentifier = "virtual"
+
+    struct Placement: Codable, Equatable {
+        let identifier: String
+        let originX: Int
+        let originY: Int
+    }
+
+    var placements: [Placement]
+    /// The display at (0,0), i.e. the one carrying the menu bar and Dock.
+    var mainIdentifier: String
+}
+
 /// Everything about how the virtual display sits in macOS's display
 /// arrangement. Stored twice: globally as "the layout in use right now" and
 /// per tablet in `DeviceProfileStore`, so reconnecting a tablet restores its
@@ -17,6 +39,9 @@ struct DisplayLayout: Codable, Equatable {
     var rememberLayout: Bool
     var positionX: Int?
     var positionY: Int?
+    /// Full arrangement captured from macOS, including physical displays.
+    /// Nil for older profiles and while the server is merely waiting.
+    var arrangement: DisplayArrangement?
 
     /// Safe default for existing installations: extend, physical display main,
     /// remember whatever arrangement the user last had.
@@ -38,17 +63,19 @@ struct DisplayLayout: Codable, Equatable {
         mirrorMode: Bool = false,
         rememberLayout: Bool = true,
         positionX: Int? = nil,
-        positionY: Int? = nil
+        positionY: Int? = nil,
+        arrangement: DisplayArrangement? = nil
     ) {
         self.tabletAsMain = tabletAsMain
         self.mirrorMode = mirrorMode
         self.rememberLayout = rememberLayout
         self.positionX = positionX
         self.positionY = positionY
+        self.arrangement = arrangement
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tabletAsMain, mirrorMode, rememberLayout, positionX, positionY
+        case tabletAsMain, mirrorMode, rememberLayout, positionX, positionY, arrangement
     }
 
     init(from decoder: Decoder) throws {
@@ -58,6 +85,7 @@ struct DisplayLayout: Codable, Equatable {
         rememberLayout = try values.decodeIfPresent(Bool.self, forKey: .rememberLayout) ?? true
         positionX = try values.decodeIfPresent(Int.self, forKey: .positionX)
         positionY = try values.decodeIfPresent(Int.self, forKey: .positionY)
+        arrangement = try values.decodeIfPresent(DisplayArrangement.self, forKey: .arrangement)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -67,6 +95,7 @@ struct DisplayLayout: Codable, Equatable {
         try values.encode(rememberLayout, forKey: .rememberLayout)
         try values.encodeIfPresent(positionX, forKey: .positionX)
         try values.encodeIfPresent(positionY, forKey: .positionY)
+        try values.encodeIfPresent(arrangement, forKey: .arrangement)
     }
 
     /// Runtime-only arrangement for a server that is up but has no tablet
@@ -83,6 +112,7 @@ struct DisplayLayout: Codable, Equatable {
         parked.rememberLayout = false
         parked.positionX = nil
         parked.positionY = nil
+        parked.arrangement = nil
         return parked
     }
 }

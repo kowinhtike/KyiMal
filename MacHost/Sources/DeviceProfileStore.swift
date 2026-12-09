@@ -21,6 +21,9 @@ struct ProfileSettings: Equatable {
     /// Display origin in the arrangement; nil until one was saved.
     var positionX: Int?
     var positionY: Int?
+    /// All online displays' origins, keyed by stable CG display UUID. Older
+    /// profiles without it fall back to positionX/Y plus hot-plug order.
+    var arrangement: DisplayArrangement? = nil
 
     /// Arrangement intent, kept per tablet. Defaults keep old call sites and
     /// profiles written before these fields existed working unchanged.
@@ -52,7 +55,7 @@ struct ProfileSettings: Equatable {
 extension ProfileSettings: Codable {
     private enum CodingKeys: String, CodingKey {
         case resolution, refreshRate, hiDPI, rotation, dynamicOrientation, flipHorizontal, flipVertical,
-             bitrate, quality, gamingBoost, touchEnabled, positionX, positionY,
+             bitrate, quality, gamingBoost, touchEnabled, positionX, positionY, arrangement,
              tabletAsMain, mirrorMode, rememberLayout, activePreset
     }
 
@@ -71,6 +74,7 @@ extension ProfileSettings: Codable {
         touchEnabled = try values.decode(Bool.self, forKey: .touchEnabled)
         positionX = try values.decodeIfPresent(Int.self, forKey: .positionX)
         positionY = try values.decodeIfPresent(Int.self, forKey: .positionY)
+        arrangement = try values.decodeIfPresent(DisplayArrangement.self, forKey: .arrangement)
         tabletAsMain = try values.decodeIfPresent(Bool.self, forKey: .tabletAsMain) ?? false
         mirrorMode = try values.decodeIfPresent(Bool.self, forKey: .mirrorMode) ?? false
         rememberLayout = try values.decodeIfPresent(Bool.self, forKey: .rememberLayout) ?? true
@@ -92,6 +96,7 @@ extension ProfileSettings: Codable {
         try values.encode(touchEnabled, forKey: .touchEnabled)
         try values.encodeIfPresent(positionX, forKey: .positionX)
         try values.encodeIfPresent(positionY, forKey: .positionY)
+        try values.encodeIfPresent(arrangement, forKey: .arrangement)
         try values.encode(tabletAsMain, forKey: .tabletAsMain)
         try values.encode(mirrorMode, forKey: .mirrorMode)
         try values.encode(rememberLayout, forKey: .rememberLayout)

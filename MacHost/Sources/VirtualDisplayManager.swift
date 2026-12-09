@@ -3,6 +3,14 @@ import AppKit
 import CoreGraphics
 import CGVirtualDisplayBridge
 
+/// Display IDs are session-scoped; the CG UUID survives reboots and hot-plugs.
+private func stableDisplayIdentifier(_ displayID: CGDirectDisplayID) -> String {
+    if let uuid = CGDisplayCreateUUIDFromDisplayID(displayID) {
+        return CFUUIDCreateString(nil, uuid.takeRetainedValue()) as String
+    }
+    return "display-\(displayID)"
+}
+
 /// Manages virtual display creation and lifecycle using CGVirtualDisplay API
 class VirtualDisplayManager {
     private var virtualDisplay: CGVirtualDisplay?
@@ -14,6 +22,10 @@ class VirtualDisplayManager {
     private var desiredLayout = DisplayLayout.standard
     private var isApplyingLayout = false
     private var layoutCheckWorkItem: DispatchWorkItem?
+    /// Fired after the debounced topology check. The AppDelegate uses it to
+    /// remember an arrangement the user changed in System Settings while a
+    /// tablet was streaming.
+    var onArrangementChanged: (() -> Void)?
 
     var displayID: CGDirectDisplayID? {
         return virtualDisplay?.displayID
@@ -130,6 +142,7 @@ class VirtualDisplayManager {
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.isApplyingLayout else { return }
             self.enforceLayoutInvariant()
+            self.onArrangementChanged?()
         }
         layoutCheckWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
@@ -249,17 +262,89 @@ class VirtualDisplayManager {
         print("📍 Display position set to (\(x), \(y))")
     }
 
-    /// The arrangement macOS currently reports. Only the origin is read live:
-    /// main/mirror flags are explicit user choices, so capturing a momentary
-    /// state before the debounced invariant runs must not overwrite them.
-    /// The AppDelegate copies this into settings when the tablet leaves.
+    /// The arrangement macOS currently reports. Only the origins are read
+    /// live: main/mirror flags are explicit user choices, so capturing a
+    /// momentary state before the debounced invariant runs must not overwrite
+    /// them. The AppDelegate copies this into settings when the tablet leaves.
     func currentLayout() -> DisplayLayout? {
         guard let displayID else { return nil }
         var layout = desiredLayout
         let origin = CGDisplayBounds(displayID).origin
         layout.positionX = Int(origin.x)
         layout.positionY = Int(origin.y)
+        layout.arrangement = currentArrangement()
         return layout
+    }
+
+    /// Every online display's live origin, keyed by stable identity so the
+    /// arrangement can be re-applied after the virtual display is recreated
+    /// with a different CoreGraphics ID.
+    func currentArrangement() -> DisplayArrangement? {
+        guard displayID != nil else { return nil }
+        var online = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(32, &online, &count) == .success else { return nil }
+        let main = CGMainDisplayID()
+        let placements = online.prefix(Int(count)).map { id -> DisplayArrangement.Placement in
+            let identifier = id == displayID ? DisplayArrangement.virtualIdentifier : stableDisplayIdentifier(id)
+            let origin = CGDisplayBounds(id).origin
+            return DisplayArrangement.Placement(
+                identifier: identifier,
+                originX: Int(origin.x),
+                originY: Int(origin.y)
+            )
+        }
+        let mainIdentifier = main == displayID
+            ? DisplayArrangement.virtualIdentifier
+            : stableDisplayIdentifier(main)
+        return DisplayArrangement(placements: placements, mainIdentifier: mainIdentifier)
+    }
+
+    /// Put every remembered display back at the exact origin the user last
+    /// saw. Newly attached displays are parked to the right so nothing is
+    /// stacked. Returns false when the saved arrangement cannot be applied,
+    /// letting the caller fall back to the simpler main-slot helpers.
+    @discardableResult
+    private func applyArrangement(_ arrangement: DisplayArrangement) -> Bool {
+        guard displayID != nil else { return false }
+        var online = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(32, &online, &count) == .success else { return false }
+
+        var byIdentifier: [String: CGDirectDisplayID] = [:]
+        for id in online.prefix(Int(count)) {
+            let key = id == displayID ? DisplayArrangement.virtualIdentifier : stableDisplayIdentifier(id)
+            byIdentifier[key] = id
+        }
+
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return false }
+        var placed = Set<CGDirectDisplayID>()
+        var nextX: Int32 = 0
+
+        for placement in arrangement.placements {
+            guard let id = byIdentifier[placement.identifier], !placed.contains(id) else { continue }
+            let x = Int32(placement.originX)
+            let y = Int32(placement.originY)
+            guard CGConfigureDisplayOrigin(config, id, x, y) == .success else {
+                CGCancelDisplayConfiguration(config)
+                return false
+            }
+            placed.insert(id)
+            nextX = max(nextX, x + Int32(CGDisplayBounds(id).width))
+        }
+        // A display added after the arrangement was saved has no remembered
+        // slot; line it up to the right instead of overlapping the others.
+        for id in byIdentifier.values where !placed.contains(id) {
+            guard CGConfigureDisplayOrigin(config, id, nextX, 0) == .success else {
+                CGCancelDisplayConfiguration(config)
+                return false
+            }
+            nextX += Int32(CGDisplayBounds(id).width)
+        }
+        guard CGCompleteDisplayConfiguration(config, .forSession) == .success else { return false }
+        print("📐 Restored full display arrangement (\(arrangement.placements.count) displays)")
+        return true
     }
 
     /// Publish what the user chose. Topology observers use this to re-assert
@@ -346,6 +431,14 @@ class VirtualDisplayManager {
         // Mirroring changes topology, so settle it before placing origins.
         if isMirrored() != layout.mirrorMode {
             try? setMirrorMode(layout.mirrorMode)
+        }
+
+        // A full arrangement beats the generic main-slot helpers: it includes
+        // the order of the physical displays the user set in System Settings.
+        // Mirror mode shares origins, so its simpler placement path is kept.
+        if !layout.mirrorMode, let arrangement = layout.arrangement,
+           applyArrangement(arrangement) {
+            return
         }
 
         // Being main is an explicit choice, independent of whether a precise
@@ -477,10 +570,7 @@ struct MirrorTarget: Identifiable, Hashable {
     private static func make(for displayID: CGDirectDisplayID) -> MirrorTarget? {
         // Skip our own virtual display: it registers vendor 0xEEEE.
         guard CGDisplayVendorNumber(displayID) != 0xEEEE else { return nil }
-        var targetID = "display-\(displayID)"
-        if let unmanaged = CGDisplayCreateUUIDFromDisplayID(displayID) {
-            targetID = CFUUIDCreateString(nil, unmanaged.takeRetainedValue()) as String
-        }
+        let targetID = stableDisplayIdentifier(displayID)
         let isBuiltIn = CGDisplayIsBuiltin(displayID) != 0
         let size = ScreenCapture.physicalSize(for: displayID)
         return MirrorTarget(
