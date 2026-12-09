@@ -168,7 +168,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Startup connection"
+                android:text="Startup mode"
                 android:textColor="#AAAAAA"
                 android:textSize="12sp" />
             <Spinner
@@ -178,6 +178,19 @@
                 android:background="@drawable/settings_item_bg" />
         </LinearLayout>
     </LinearLayout>
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Connection mode (restarts stream)"
+        android:textColor="#AAAAAA"
+        android:textSize="12sp" />
+    <Spinner
+        android:id="@+id/macConnectionSpinner"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/settings_item_bg" />
 
     <com.google.android.material.switchmaterial.SwitchMaterial
         android:id="@+id/macAutoStartSwitch"

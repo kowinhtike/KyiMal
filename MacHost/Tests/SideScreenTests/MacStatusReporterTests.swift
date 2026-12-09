@@ -49,7 +49,8 @@ final class MacStatusReporterTests: XCTestCase {
                 rememberLayout: true,
                 audioMode: "tabletOnly",
                 autoStart: true,
-                startupMode: "usb"
+                startupMode: "usb",
+                connectionMode: "usb"
             ),
             lastError: "last failure",
             updatedAt: "2026-12-09T00:00:00Z"
@@ -71,6 +72,8 @@ final class MacStatusReporterTests: XCTestCase {
         XCTAssertEqual((json["wake"] as? [String: Any])?["token"] as? String, "abc123")
         XCTAssertEqual((json["settings"] as? [String: Any])?["preset"] as? String, "sharpText")
         XCTAssertEqual((json["settings"] as? [String: Any])?["autoStart"] as? Bool, true)
+        XCTAssertEqual((json["settings"] as? [String: Any])?["startupMode"] as? String, "usb")
+        XCTAssertEqual((json["settings"] as? [String: Any])?["connectionMode"] as? String, "usb")
         XCTAssertEqual(json["lastError"] as? String, "last failure")
     }
 }

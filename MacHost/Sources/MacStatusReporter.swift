@@ -47,6 +47,7 @@ enum MacStatusReporter {
         let audioMode: String
         let autoStart: Bool
         let startupMode: String
+        let connectionMode: String
     }
 
     struct WakeState: Encodable {
@@ -189,7 +190,8 @@ enum MacStatusReporter {
                 rememberLayout: settings.rememberLayout,
                 audioMode: settings.audioOutputMode.rawValue,
                 autoStart: settings.autoStartStreamingOnLaunch,
-                startupMode: settings.startupMode.rawValue
+                startupMode: settings.startupMode.rawValue,
+                connectionMode: settings.connectionMode.rawValue
             ),
             lastError: lastError.flatMap { $0.isEmpty ? nil : $0 },
             updatedAt: formatter.string(from: now)

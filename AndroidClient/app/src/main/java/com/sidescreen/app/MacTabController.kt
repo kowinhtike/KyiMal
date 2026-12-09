@@ -39,6 +39,7 @@ class MacTabController(
     private val qualitySpinner: Spinner = view.findViewById(R.id.macQualitySpinner)
     private val audioSpinner: Spinner = view.findViewById(R.id.macAudioSpinner)
     private val startupSpinner: Spinner = view.findViewById(R.id.macStartupSpinner)
+    private val connectionSpinner: Spinner = view.findViewById(R.id.macConnectionSpinner)
 
     private val autoStartSwitch: SwitchMaterial = view.findViewById(R.id.macAutoStartSwitch)
     private val dynamicSwitch: SwitchMaterial = view.findViewById(R.id.macDynamicSwitch)
@@ -91,6 +92,7 @@ class MacTabController(
         qualitySpinner.adapter = simpleAdapter(qualityLabels)
         audioSpinner.adapter = simpleAdapter(audioLabels)
         startupSpinner.adapter = simpleAdapter(startupLabels)
+        connectionSpinner.adapter = simpleAdapter(startupLabels)
 
         pageToggle.check(R.id.macTabThisDevice)
         pageToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -115,6 +117,7 @@ class MacTabController(
             qualitySpinner,
             audioSpinner,
             startupSpinner,
+            connectionSpinner,
         ).forEach { spinner ->
             spinner.setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(
@@ -222,6 +225,7 @@ class MacTabController(
             bindSelect(qualitySpinner, 2)
             bindSelect(audioSpinner, 0)
             bindSelect(startupSpinner, 0)
+            bindSelect(connectionSpinner, 0)
             listOf(autoStartSwitch, dynamicSwitch, touchSwitch, tabletMainSwitch, mirrorSwitch,
                 hiDpiSwitch, gamingSwitch, flipHSwitch, flipVSwitch, rememberSwitch)
                 .forEach { it.isChecked = false }
@@ -238,6 +242,7 @@ class MacTabController(
         bindSelect(qualitySpinner, indexOf(qualityValues, settings.quality, 2))
         bindSelect(audioSpinner, indexOf(audioValues, settings.audioMode, 0))
         bindSelect(startupSpinner, indexOf(startupValues, settings.startupMode, 0))
+        bindSelect(connectionSpinner, indexOf(startupValues, settings.connectionMode, 0))
 
         autoStartSwitch.isChecked = settings.autoStart
         dynamicSwitch.isChecked = settings.dynamicOrientation
@@ -310,6 +315,7 @@ class MacTabController(
                 quality = qualityValues.getOrNull(qualitySpinner.selectedItemPosition) ?: base.quality,
                 audioMode = audioValues.getOrNull(audioSpinner.selectedItemPosition) ?: base.audioMode,
                 startupMode = startupValues.getOrNull(startupSpinner.selectedItemPosition) ?: base.startupMode,
+                connectionMode = startupValues.getOrNull(connectionSpinner.selectedItemPosition) ?: base.connectionMode,
                 autoStart = autoStartSwitch.isChecked,
                 dynamicOrientation = dynamicSwitch.isChecked,
                 touchEnabled = touchSwitch.isChecked,
@@ -324,7 +330,12 @@ class MacTabController(
         onSettingsRequested(edited)
         userEdited = false
         awaitingAck = true
-        settingsStatus.text = "Sent to Mac — waiting for confirmation…"
+        settingsStatus.text =
+            if (edited.connectionMode != base.connectionMode) {
+                "Sent — Mac will restart the connection in ${edited.connectionMode} mode…"
+            } else {
+                "Sent to Mac — waiting for confirmation…"
+            }
     }
 
     private fun ensureResolution(value: String) {

@@ -64,6 +64,7 @@ class MacStatusWireTest {
                     audioMode = "tabletOnly",
                     autoStart = true,
                     startupMode = "usb",
+                    connectionMode = "usb",
                 ),
             )
         assertEquals(MacStatusWire.APPLY_MAC_SETTINGS.toByte(), bytes.first())
@@ -82,5 +83,7 @@ class MacStatusWireTest {
         assertTrue(json.contains("\"cmd\":\"set_mac_settings\""))
         assertTrue(json.contains("\"resolution\":\"1920x1200\""))
         assertTrue(json.contains("\"autoStart\":true"))
+        assertTrue(json.contains("\"startupMode\":\"usb\""))
+        assertTrue(json.contains("\"connectionMode\":\"usb\""))
     }
 }

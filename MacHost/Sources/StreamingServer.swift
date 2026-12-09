@@ -1195,6 +1195,37 @@ class StreamingServer {
         sendMacStatusSnapshot()
     }
 
+    /// Send the current health snapshot and wait until the network stack has
+    /// accepted it. A remote connection-mode change calls this before stopping
+    /// the server, so the tablet receives the acknowledged state before the
+    /// control connection drops and auto-reconnect begins in the new mode.
+    func flushMacStatusSnapshot() async {
+        guard clientWantsMacStatus else {
+            debugLog("Health ack skipped — client did not opt in to snapshots")
+            return
+        }
+        guard let connection, !isStopped, let json = macStatusJSON?() else {
+            debugLog("Health ack skipped — no live status client")
+            return
+        }
+
+        debugLog("Flushing health ack before restart (\(json.count) bytes)")
+        var packet = Data(capacity: json.count + 5)
+        packet.append(WireMessage.macStatusSnapshot)
+        appendFrameSize(json.count, to: &packet)
+        packet.append(json)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            connection.send(content: packet, completion: .contentProcessed { _ in
+                continuation.resume()
+            })
+        }
+        // `contentProcessed` means the network stack accepted the bytes. The
+        // owner cancels this connection immediately after, so give TCP a brief
+        // window to put the acknowledgement on the wire before the RST.
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        debugLog("Health ack flushed")
+    }
+
     private func sendMacStatusSnapshot() {
         guard clientWantsMacStatus, let connection, !isStopped,
               let json = macStatusJSON?() else { return }

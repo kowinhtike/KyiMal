@@ -39,6 +39,7 @@ object MacStatusWire {
         val audioMode: String,
         val autoStart: Boolean,
         val startupMode: String,
+        val connectionMode: String,
     )
 
     /** Loopback wake helper details advertised in the health snapshot. */
@@ -76,7 +77,8 @@ object MacStatusWire {
                 "\"rememberLayout\":${settings.rememberLayout}," +
                 "\"audioMode\":${jsonString(settings.audioMode)}," +
                 "\"autoStart\":${settings.autoStart}," +
-                "\"startupMode\":${jsonString(settings.startupMode)}" +
+                "\"startupMode\":${jsonString(settings.startupMode)}," +
+                "\"connectionMode\":${jsonString(settings.connectionMode)}" +
                 "}}"
         return encodeCommandWithLength(APPLY_MAC_SETTINGS, body)
     }
@@ -189,6 +191,7 @@ object MacStatusWire {
                         audioMode = s.optString("audioMode", "tabletOnly"),
                         autoStart = s.optBoolean("autoStart", false),
                         startupMode = s.optString("startupMode", "usb"),
+                        connectionMode = s.optString("connectionMode", s.optString("startupMode", "usb")),
                     )
                 }
 

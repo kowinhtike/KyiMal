@@ -282,7 +282,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func handleConnectionModeChange(to mode: ConnectionMode) async {
+    private func handleConnectionModeChange(
+        to mode: ConnectionMode,
+        showPermissionPrompt: Bool = true
+    ) async {
         debugLog("Connection mode changed to: \(mode.rawValue)")
         // Disconnect any active client immediately (per spec §6 / fix #2).
         let wasRunning = settings.isRunning
@@ -294,7 +297,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             _ = WirelessAuth.loadOrCreate()
         }
         if wasRunning {
-            await startServer()
+            // A remote switch is blind-safe: no modal can be answered on a
+            // screenless Mac, so errors go to the health snapshot instead.
+            await startServer(showPermissionPrompt: showPermissionPrompt)
         }
     }
 
@@ -498,10 +503,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Apply a validated subset of settings from the tablet. Port, pairing
-    /// token and connection mode are deliberately excluded: changing those
-    /// over the control connection would drop the very session carrying the
-    /// command. Shape changes get one restart; live values get live updates.
+    /// Apply a validated subset of settings from the tablet. Port and pairing
+    /// token are deliberately excluded. Connection mode is applied last: the
+    /// health snapshot is flushed first, then the server restarts, so the
+    /// control connection drops only after the tablet has the acknowledged
+    /// state and can auto-reconnect in the new mode.
     @MainActor
     private func applyMacSettingsCommand(_ json: String) async {
         debugLog("Mac settings JSON from tablet: \(json)")
@@ -519,6 +525,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         func int(_ key: String) -> Int? { (body[key] as? NSNumber)?.intValue }
         func string(_ key: String) -> String? { body[key] as? String }
 
+        // A remote switch to wireless needs at least one already-paired tablet;
+        // otherwise neither side has a token and the tablet would be stranded.
+        var requestedMode: ConnectionMode?
+        var modeSwitchError: String?
+        if let raw = string("connectionMode"), let mode = ConnectionMode(rawValue: raw) {
+            if mode == .wireless, PairedDeviceStore().all().isEmpty {
+                modeSwitchError = "Pair a tablet in Wireless mode before switching remotely"
+                debugLog("Rejected remote wireless switch: no paired device")
+            } else {
+                requestedMode = mode
+            }
+        }
+
         debugLog("Applying Mac settings from tablet")
         isSwitchingProfile = true
         defer { isSwitchingProfile = false }
@@ -529,6 +548,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let beforeFlipH = settings.flipHorizontal
         let beforeFlipV = settings.flipVertical
         let beforeAutoStart = settings.autoStartStreamingOnLaunch
+        let beforeConnectionMode = settings.connectionMode
 
         if let presetRaw = string("preset"), let preset = QuickPreset(rawValue: presetRaw) {
             settings.applyQuickPreset(preset)
@@ -559,6 +579,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let mode = string("startupMode"), let startupMode = ConnectionMode(rawValue: mode) {
             settings.startupMode = startupMode
         }
+        if let mode = requestedMode {
+            // Keep the active mode and the next-launch mode in sync so a
+            // reboot does not silently fall back to the previous transport.
+            settings.connectionMode = mode
+            settings.startupMode = mode
+        }
         if let autoStart = bool("autoStart") {
             settings.autoStartStreamingOnLaunch = autoStart
         }
@@ -584,16 +610,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             lastRuntimeError = "Launch at Login: \(error.localizedDescription)"
         }
+        if let modeSwitchError { lastRuntimeError = modeSwitchError }
 
         persistCurrentProfile()
 
         let shapeChanged = settings.profileSettings.displayShape != beforeShape
         let layoutChanged = settings.displayMode != beforeDisplayMode
+        let connectionModeChanged = settings.connectionMode != beforeConnectionMode
         let transformChanged = settings.rotation != beforeRotation ||
             settings.flipHorizontal != beforeFlipH ||
             settings.flipVertical != beforeFlipV
 
-        if settings.isRunning && (shapeChanged || layoutChanged) {
+        if settings.isRunning && (shapeChanged || layoutChanged) && !connectionModeChanged {
             restartRunningServer(reason: "Settings changed from tablet")
         } else {
             if transformChanged {
@@ -612,6 +640,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if settings.autoStartStreamingOnLaunch && !beforeAutoStart && !settings.isRunning {
             await startServer(showPermissionPrompt: false)
+        }
+
+        // The observer is intentionally suppressed while `isSwitchingProfile`
+        // is true, so acknowledge the new mode in the health snapshot BEFORE
+        // the connection is dropped by the restart. The tablet can then auto
+        // reconnect in the new transport without guessing what happened.
+        storeMacStatusJSON(macStatusData())
+        await streamingServer?.flushMacStatusSnapshot()
+
+        if connectionModeChanged {
+            await handleConnectionModeChange(
+                to: settings.connectionMode,
+                showPermissionPrompt: false
+            )
         }
 
         storeMacStatusJSON(macStatusData())
