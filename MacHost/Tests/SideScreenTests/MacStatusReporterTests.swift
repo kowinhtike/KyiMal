@@ -30,6 +30,26 @@ final class MacStatusReporterTests: XCTestCase {
             ),
             pipeline: .init(captureMethod: "ScreenCaptureKit", fps: 60, bitrateMbps: 900, droppedFrames: 2),
             audio: .init(mode: "tabletOnly", capturing: true, muted: false, outputMuted: true),
+            settings: .init(
+                preset: "sharpText",
+                resolution: "1920x1200",
+                rotation: 0,
+                dynamicOrientation: true,
+                flipHorizontal: false,
+                flipVertical: false,
+                hiDPI: false,
+                refreshRate: 60,
+                bitrate: 1000,
+                quality: "medium",
+                gamingBoost: false,
+                touchEnabled: true,
+                tabletAsMain: true,
+                mirrorMode: false,
+                rememberLayout: true,
+                audioMode: "tabletOnly",
+                autoStart: true,
+                startupMode: "usb"
+            ),
             lastError: "last failure",
             updatedAt: "2026-12-09T00:00:00Z"
         )
@@ -45,6 +65,8 @@ final class MacStatusReporterTests: XCTestCase {
         XCTAssertEqual((json["display"] as? [String: Any])?["dynamicOrientation"] as? Bool, true)
         XCTAssertEqual((json["pipeline"] as? [String: Any])?["droppedFrames"] as? Int, 2)
         XCTAssertEqual((json["audio"] as? [String: Any])?["mode"] as? String, "tabletOnly")
+        XCTAssertEqual((json["settings"] as? [String: Any])?["preset"] as? String, "sharpText")
+        XCTAssertEqual((json["settings"] as? [String: Any])?["autoStart"] as? Bool, true)
         XCTAssertEqual(json["lastError"] as? String, "last failure")
     }
 }

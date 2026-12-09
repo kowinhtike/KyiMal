@@ -422,6 +422,143 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return cachedMacStatusJSON
     }
 
+    /// Save the live settings into the profile of the tablet whose settings
+    /// we are currently editing. Shared by rescue and the remote editor.
+    @MainActor
+    private func persistCurrentProfile() {
+        let profile = settings.profileSettings
+        if let key = activeProfileKey {
+            deviceProfileStore.updateSettings(profile, for: key)
+        } else if let key = deviceProfileStore.mostRecent()?.id {
+            deviceProfileStore.updateSettings(profile, for: key)
+        } else {
+            let key = DeviceProfileStore.fallbackKey(deviceName: nil) ?? "headless-rescue"
+            deviceProfileStore.save(
+                DeviceProfile(id: key, name: "Tablet", lastConnected: Date(), settings: profile)
+            )
+        }
+    }
+
+    /// Apply a validated subset of settings from the tablet. Port, pairing
+    /// token and connection mode are deliberately excluded: changing those
+    /// over the control connection would drop the very session carrying the
+    /// command. Shape changes get one restart; live values get live updates.
+    @MainActor
+    private func applyMacSettingsCommand(_ json: String) async {
+        debugLog("Mac settings JSON from tablet: \(json)")
+        guard let data = json.data(using: .utf8),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let body = root["settings"] as? [String: Any] else {
+            lastRuntimeError = "Invalid settings received from tablet"
+            debugLog("Rejected Mac settings JSON from tablet")
+            storeMacStatusJSON(macStatusData())
+            streamingServer?.refreshMacStatusSnapshot()
+            return
+        }
+
+        func bool(_ key: String) -> Bool? { body[key] as? Bool }
+        func int(_ key: String) -> Int? { (body[key] as? NSNumber)?.intValue }
+        func string(_ key: String) -> String? { body[key] as? String }
+
+        debugLog("Applying Mac settings from tablet")
+        isSwitchingProfile = true
+        defer { isSwitchingProfile = false }
+
+        let beforeShape = settings.profileSettings.displayShape
+        let beforeDisplayMode = settings.displayMode
+        let beforeRotation = settings.rotation
+        let beforeFlipH = settings.flipHorizontal
+        let beforeFlipV = settings.flipVertical
+        let beforeAutoStart = settings.autoStartStreamingOnLaunch
+
+        if let presetRaw = string("preset"), let preset = QuickPreset(rawValue: presetRaw) {
+            settings.applyQuickPreset(preset)
+        }
+        if let resolution = string("resolution"),
+           DisplaySettings.allResolutions.contains(resolution) ||
+            DisplaySettings.isValidCustomResolution(
+                width: Int(resolution.split(separator: "x").first ?? "") ?? 0,
+                height: Int(resolution.split(separator: "x").last ?? "") ?? 0
+            ) {
+            settings.resolution = resolution
+        }
+        if let rotation = int("rotation"), [0, 90, 180, 270].contains(rotation) {
+            settings.rotation = rotation
+        }
+        if let rate = int("refreshRate"), [30, 60, 90, 120].contains(rate) {
+            settings.refreshRate = rate
+        }
+        if let bitrate = int("bitrate"), (50...5000).contains(bitrate) {
+            settings.bitrate = bitrate
+        }
+        if let quality = string("quality"), ["ultralow", "low", "medium", "high"].contains(quality) {
+            settings.quality = quality
+        }
+        if let mode = string("audioMode"), let audioMode = AudioOutputMode(rawValue: mode) {
+            settings.audioOutputMode = audioMode
+        }
+        if let mode = string("startupMode"), let startupMode = ConnectionMode(rawValue: mode) {
+            settings.startupMode = startupMode
+        }
+        if let autoStart = bool("autoStart") {
+            settings.autoStartStreamingOnLaunch = autoStart
+        }
+        if let value = bool("hiDPI") { settings.hiDPI = value }
+        if let value = bool("gamingBoost") { settings.gamingBoost = value }
+        if let value = bool("dynamicOrientation") { settings.dynamicOrientation = value }
+        if let value = bool("flipHorizontal") { settings.flipHorizontal = value }
+        if let value = bool("flipVertical") { settings.flipVertical = value }
+        if let value = bool("touchEnabled") { settings.touchEnabled = value }
+        if let value = bool("tabletAsMain") { settings.tabletAsMain = value }
+        if let value = bool("mirrorMode") { settings.mirrorMode = value }
+        if let value = bool("rememberLayout") { settings.rememberLayout = value }
+
+        do {
+            if #available(macOS 13.0, *) {
+                if settings.autoStartStreamingOnLaunch {
+                    try DaemonManager.shared.enable()
+                } else {
+                    try DaemonManager.shared.disable()
+                }
+            }
+            lastRuntimeError = nil
+        } catch {
+            lastRuntimeError = "Launch at Login: \(error.localizedDescription)"
+        }
+
+        persistCurrentProfile()
+
+        let shapeChanged = settings.profileSettings.displayShape != beforeShape
+        let layoutChanged = settings.displayMode != beforeDisplayMode
+        let transformChanged = settings.rotation != beforeRotation ||
+            settings.flipHorizontal != beforeFlipH ||
+            settings.flipVertical != beforeFlipV
+
+        if settings.isRunning && (shapeChanged || layoutChanged) {
+            restartRunningServer(reason: "Settings changed from tablet")
+        } else {
+            if transformChanged {
+                streamingServer?.updateDisplayTransform(
+                    rotation: settings.rotation,
+                    flipHorizontal: settings.flipHorizontal,
+                    flipVertical: settings.flipVertical
+                )
+            }
+            screenCapture?.updateEncoderSettings(
+                bitrateMbps: settings.effectiveBitrate,
+                quality: settings.effectiveQuality,
+                gamingBoost: settings.gamingBoost
+            )
+        }
+
+        if settings.autoStartStreamingOnLaunch && !beforeAutoStart && !settings.isRunning {
+            await startServer(showPermissionPrompt: false)
+        }
+
+        storeMacStatusJSON(macStatusData())
+        streamingServer?.refreshMacStatusSnapshot()
+    }
+
     /// One-command rescue setup requested from the tablet. This is the path a
     /// screenless Mac needs: no dialog, no waiting for a click — write the
     /// safe defaults, persist them for this tablet, install launch-at-login,
@@ -442,17 +579,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settings.audioOutputMode = .tabletOnly
         settings.applyQuickPreset(.sharpText)
 
-        let profile = settings.profileSettings
-        if let key = activeProfileKey {
-            deviceProfileStore.updateSettings(profile, for: key)
-        } else if let key = deviceProfileStore.mostRecent()?.id {
-            deviceProfileStore.updateSettings(profile, for: key)
-        } else {
-            let key = DeviceProfileStore.fallbackKey(deviceName: nil) ?? "headless-rescue"
-            deviceProfileStore.save(
-                DeviceProfile(id: key, name: "Tablet", lastConnected: Date(), settings: profile)
-            )
-        }
+        persistCurrentProfile()
 
         do {
             if #available(macOS 13.0, *) {
@@ -878,6 +1005,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 Task { @MainActor in
                     await self.applyHeadlessRescuePreset()
+                }
+            }
+            streamingServer?.onMacSettingsRequested = { [weak self] json in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.applyMacSettingsCommand(json)
                 }
             }
             // Runs synchronously on the server's network queue BEFORE the

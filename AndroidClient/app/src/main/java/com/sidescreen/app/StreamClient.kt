@@ -751,6 +751,23 @@ class StreamClient(
         }
     }
 
+    /** Type 25: send the edited Mac settings back to the host. */
+    fun sendMacSettings(settings: MacStatusWire.MacSettings) {
+        if (!isConnected || !displayConfigReceived) return
+        val packet = MacStatusWire.encodeMacSettingsCommand(settings)
+        touchScope.launch {
+            try {
+                outputStream?.let { out ->
+                    out.write(packet)
+                    out.flush()
+                }
+                diagLog("Sent Mac settings command")
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not send Mac settings command", e)
+            }
+        }
+    }
+
     /**
      * Send a ping to measure round-trip latency through the USB connection
      */

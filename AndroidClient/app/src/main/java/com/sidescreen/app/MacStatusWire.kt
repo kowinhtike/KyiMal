@@ -13,17 +13,91 @@ object MacStatusWire {
     const val CLIENT_SUPPORTS_MAC_STATUS: Int = 22
     const val MAC_STATUS_SNAPSHOT: Int = 23
     const val APPLY_HEADLESS_PRESET: Int = 24
+    const val APPLY_MAC_SETTINGS: Int = 25
 
     private const val RESCUE_COMMAND_JSON = "{\"cmd\":\"headless_rescue\",\"v\":1}"
+    private const val SETTINGS_COMMAND = "set_mac_settings"
+
+    /** Editable Mac settings mirrored from the snapshot's `settings` object. */
+    data class MacSettings(
+        val preset: String,
+        val resolution: String,
+        val rotation: Int,
+        val dynamicOrientation: Boolean,
+        val flipHorizontal: Boolean,
+        val flipVertical: Boolean,
+        val hiDPI: Boolean,
+        val refreshRate: Int,
+        val bitrate: Int,
+        val quality: String,
+        val gamingBoost: Boolean,
+        val touchEnabled: Boolean,
+        val tabletAsMain: Boolean,
+        val mirrorMode: Boolean,
+        val rememberLayout: Boolean,
+        val audioMode: String,
+        val autoStart: Boolean,
+        val startupMode: String,
+    )
 
     /** Type 24 packet: `{"cmd":"headless_rescue","v":1}` in 7-bit safe bytes. */
-    fun encodeHeadlessRescueCommand(): ByteArray {
+    fun encodeHeadlessRescueCommand(): ByteArray = encodeCommand(APPLY_HEADLESS_PRESET, RESCUE_COMMAND_JSON)
+
+    /** Type 25 packet carrying the full editable settings object. */
+    fun encodeMacSettingsCommand(settings: MacSettings): ByteArray {
+        // Built by hand instead of JSONObject so the wire encoding can be
+        // unit-tested on the local JVM (android.jar stubs throw on org.json).
+        val body =
+            "{\"cmd\":\"$SETTINGS_COMMAND\",\"v\":1,\"settings\":{" +
+                "\"preset\":${jsonString(settings.preset)}," +
+                "\"resolution\":${jsonString(settings.resolution)}," +
+                "\"rotation\":${settings.rotation}," +
+                "\"dynamicOrientation\":${settings.dynamicOrientation}," +
+                "\"flipHorizontal\":${settings.flipHorizontal}," +
+                "\"flipVertical\":${settings.flipVertical}," +
+                "\"hiDPI\":${settings.hiDPI}," +
+                "\"refreshRate\":${settings.refreshRate}," +
+                "\"bitrate\":${settings.bitrate}," +
+                "\"quality\":${jsonString(settings.quality)}," +
+                "\"gamingBoost\":${settings.gamingBoost}," +
+                "\"touchEnabled\":${settings.touchEnabled}," +
+                "\"tabletAsMain\":${settings.tabletAsMain}," +
+                "\"mirrorMode\":${settings.mirrorMode}," +
+                "\"rememberLayout\":${settings.rememberLayout}," +
+                "\"audioMode\":${jsonString(settings.audioMode)}," +
+                "\"autoStart\":${settings.autoStart}," +
+                "\"startupMode\":${jsonString(settings.startupMode)}" +
+                "}}"
+        return encodeCommandWithLength(APPLY_MAC_SETTINGS, body)
+    }
+
+    /** High-bit length prefix so the host can wait for a full TCP payload. */
+    private fun encodeCommandWithLength(type: Int, json: String): ByteArray {
         val payload =
-            RESCUE_COMMAND_JSON
+            json
                 .toByteArray(Charsets.US_ASCII)
                 .map { (0x80 or (it.toInt() and 0x7F)).toByte() }
                 .toByteArray()
-        return byteArrayOf(APPLY_HEADLESS_PRESET.toByte()) + payload
+        // Four 7-bit groups encode 28 bits; the first group starts at bit 21,
+        // not bit 24 (that would need five groups and overflow a 4-byte
+        // prefix by 8x once decoded).
+        val length =
+            ByteArray(4) { i ->
+                (0x80 or ((payload.size shr (21 - 7 * i)) and 0x7F)).toByte()
+            }
+        return byteArrayOf(type.toByte()) + length + payload
+    }
+
+    private fun jsonString(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    private fun encodeCommand(type: Int, json: String): ByteArray {
+        val payload =
+            json
+                .toByteArray(Charsets.US_ASCII)
+                .map { (0x80 or (it.toInt() and 0x7F)).toByte() }
+                .toByteArray()
+        return byteArrayOf(type.toByte()) + payload
     }
 
     data class Snapshot(
@@ -57,6 +131,7 @@ object MacStatusWire {
         val capturing: Boolean,
         val muted: Boolean,
         val outputMuted: Boolean,
+        val settings: MacSettings?,
         val lastError: String?,
         val updatedAt: String,
     )
@@ -71,6 +146,30 @@ object MacStatusWire {
             val display = root.optJSONObject("display")
             val pipeline = root.optJSONObject("pipeline")
             val audio = root.optJSONObject("audio")
+            val settingsObject = root.optJSONObject("settings")
+            val editable =
+                settingsObject?.let { s ->
+                    MacSettings(
+                        preset = s.optString("preset", "custom"),
+                        resolution = s.optString("resolution", "1920x1200"),
+                        rotation = s.optInt("rotation", 0),
+                        dynamicOrientation = s.optBoolean("dynamicOrientation", false),
+                        flipHorizontal = s.optBoolean("flipHorizontal", false),
+                        flipVertical = s.optBoolean("flipVertical", false),
+                        hiDPI = s.optBoolean("hiDPI", false),
+                        refreshRate = s.optInt("refreshRate", 60),
+                        bitrate = s.optInt("bitrate", 1000),
+                        quality = s.optString("quality", "medium"),
+                        gamingBoost = s.optBoolean("gamingBoost", false),
+                        touchEnabled = s.optBoolean("touchEnabled", true),
+                        tabletAsMain = s.optBoolean("tabletAsMain", false),
+                        mirrorMode = s.optBoolean("mirrorMode", false),
+                        rememberLayout = s.optBoolean("rememberLayout", true),
+                        audioMode = s.optString("audioMode", "tabletOnly"),
+                        autoStart = s.optBoolean("autoStart", false),
+                        startupMode = s.optString("startupMode", "usb"),
+                    )
+                }
 
             Snapshot(
                 appRunning = app?.optBoolean("running", false) ?: false,
@@ -103,6 +202,7 @@ object MacStatusWire {
                 capturing = audio?.optBoolean("capturing", false) ?: false,
                 muted = audio?.optBoolean("muted", false) ?: false,
                 outputMuted = audio?.optBoolean("outputMuted", false) ?: false,
+                settings = editable,
                 lastError = nullableString(root.opt("lastError")),
                 updatedAt = root.optString("updatedAt", ""),
             )

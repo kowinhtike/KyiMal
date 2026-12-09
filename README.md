@@ -124,6 +124,8 @@ Turn on **Follow tablet position** in Mac Settings → Display and in the Androi
 
 Once connected, open Android settings → **Mac**. The page shows the Mac's live health (permissions, server, USB bridge, stream, audio and last error). Tap **Apply rescue setup** to enable auto-start at login, USB startup, tablet-as-main, follow-tablet position, touch, tablet-only sound and the Sharp text preset in one command. The Mac restarts the stream once; after that, launching the app on the Mac is the only required action.
 
+The same page also carries a full remote settings editor. Values follow the Mac until you change them; tap **Apply to Mac** to send the edited preset, display shape, layout, streaming, audio and startup settings. Shape and layout changes cause one server restart, while bitrate/quality changes are applied live. Port and pairing tokens are intentionally not editable from here.
+
 ---
 
 ## Quick setup presets

@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/macSettingsEditor"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="MAC SETTINGS"
+        android:textColor="#4CAF50"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:letterSpacing="0.08"
+        android:layout_marginTop="16dp"
+        android:layout_marginBottom="10dp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Quick preset"
+        android:textColor="#AAAAAA"
+        android:textSize="12sp" />
+    <Spinner
+        android:id="@+id/macPresetSpinner"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="@drawable/settings_item_bg"
+        android:layout_marginBottom="10dp" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Resolution"
+        android:textColor="#AAAAAA"
+        android:textSize="12sp" />
+    <Spinner
+        android:id="@+id/macResolutionSpinner"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:background="@drawable/settings_item_bg"
+        android:layout_marginBottom="10dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginEnd="5dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Rotation"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+            <Spinner
+                android:id="@+id/macRotationSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@drawable/settings_item_bg" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginStart="5dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Refresh rate"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+            <Spinner
+                android:id="@+id/macRefreshSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@drawable/settings_item_bg" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginEnd="5dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Bitrate (Mbps)"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+            <Spinner
+                android:id="@+id/macBitrateSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@drawable/settings_item_bg" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginStart="5dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Quality"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+            <Spinner
+                android:id="@+id/macQualitySpinner"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@drawable/settings_item_bg" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginEnd="5dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Audio output"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+            <Spinner
+                android:id="@+id/macAudioSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@drawable/settings_item_bg" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginStart="5dp">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Startup connection"
+                android:textColor="#AAAAAA"
+                android:textSize="12sp" />
+            <Spinner
+                android:id="@+id/macStartupSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:background="@drawable/settings_item_bg" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <com.google.android.material.switchmaterial.SwitchMaterial
+        android:id="@+id/macAutoStartSwitch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Auto-start on login"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:padding="12dp"
+        android:background="@drawable/settings_item_bg"
+        app:thumbTint="#FFFFFF"
+        app:trackTint="#4CAF50" />
+
+    <com.google.android.material.switchmaterial.SwitchMaterial
+        android:id="@+id/macDynamicSwitch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Follow tablet position"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:padding="12dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/settings_item_bg"
+        app:thumbTint="#FFFFFF"
+        app:trackTint="#4CAF50" />
+
+    <com.google.android.material.switchmaterial.SwitchMaterial
+        android:id="@+id/macTouchSwitch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Touch input"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:padding="12dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/settings_item_bg"
+        app:thumbTint="#FFFFFF"
+        app:trackTint="#4CAF50" />
+
+    <com.google.android.material.switchmaterial.SwitchMaterial
+        android:id="@+id/macTabletMainSwitch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Keep tablet as main display"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:padding="12dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/settings_item_bg"
+        app:thumbTint="#FFFFFF"
+        app:trackTint="#4CAF50" />
+
+    <com.google.android.material.switchmaterial.SwitchMaterial
+        android:id="@+id/macMirrorSwitch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Mirror a display"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:padding="12dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/settings_item_bg"
+        app:thumbTint="#FFFFFF"
+        app:trackTint="#4CAF50" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="6dp">
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/macHiDpiSwitch"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="HiDPI"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:padding="10dp"
+            android:background="@drawable/settings_item_bg"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="#4CAF50" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/macGamingSwitch"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Gaming Boost"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:padding="10dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/settings_item_bg"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="#4CAF50" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="6dp">
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/macFlipHSwitch"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Flip H"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:padding="10dp"
+            android:background="@drawable/settings_item_bg"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="#4CAF50" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/macFlipVSwitch"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Flip V"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:padding="10dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/settings_item_bg"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="#4CAF50" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/macRememberSwitch"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Remember"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:padding="10dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/settings_item_bg"
+            app:thumbTint="#FFFFFF"
+            app:trackTint="#4CAF50" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/macSettingsStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Values follow the Mac until you edit them."
+        android:textColor="#888888"
+        android:textSize="12sp"
+        android:layout_marginTop="10dp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/macApplySettingsButton"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:text="Apply to Mac"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:layout_marginTop="8dp"
+        app:cornerRadius="14dp"
+        app:backgroundTint="#4CAF50" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/macRevertSettingsButton"
+        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:text="Revert to Mac values"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        android:layout_marginTop="6dp"
+        app:cornerRadius="12dp"
+        app:strokeColor="#4CAF50" />
+</LinearLayout>

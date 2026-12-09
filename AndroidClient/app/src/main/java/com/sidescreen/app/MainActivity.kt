@@ -698,6 +698,18 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Send edited Mac settings only on a real configured stream. */
+    private fun sendMacSettingsCommand(settings: MacStatusWire.MacSettings) {
+        val client = streamClient
+        if (client == null || !isConnected) {
+            android.widget.Toast
+                .makeText(this, "Connect to the Mac first", android.widget.Toast.LENGTH_SHORT)
+                .show()
+            return
+        }
+        client.sendMacSettings(settings)
+    }
+
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun setupDraggableOverlay() {
         binding.statusBar.setOnTouchListener { view, event ->
@@ -798,9 +810,11 @@ class MainActivity : AppCompatActivity() {
 
         val view = dialog.findViewById<View>(android.R.id.content)
         val macTab =
-            MacTabController(view) {
-                sendHeadlessRescueCommand()
-            }
+            MacTabController(
+                view,
+                onRescueRequested = { sendHeadlessRescueCommand() },
+                onSettingsRequested = { settings -> sendMacSettingsCommand(settings) },
+            )
         macTabController = macTab
         dialog.setOnDismissListener {
             if (macTabController === macTab) macTabController = null

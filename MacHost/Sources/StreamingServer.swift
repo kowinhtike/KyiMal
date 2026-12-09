@@ -63,6 +63,10 @@ private enum WireMessage {
     /// `{"cmd":"headless_rescue","v":1}`. High-bit bytes let old hosts skip
     /// the payload harmlessly, like types 11/14/18.
     static let applyHeadlessPreset: UInt8 = 24
+    /// Client→server: 4 high-bit length bytes + high-bit ASCII JSON carrying
+    /// editable Mac settings. The length lets the host wait for a full packet
+    /// even when TCP splits it; older hosts skip all high-bit bytes harmlessly.
+    static let applyMacSettings: UInt8 = 25
 }
 
 private extension String {
@@ -300,6 +304,9 @@ class StreamingServer {
     /// applies the preset and restarts once; the protocol layer never changes
     /// settings itself.
     var onHeadlessRescueRequested: (() -> Void)?
+    /// Fired with the decoded JSON body of a type 25 settings command. The
+    /// owner validates, applies and persists it on the main actor.
+    var onMacSettingsRequested: ((String) -> Void)?
     /// Timer that keeps the tablet's health page live without polling from
     /// Android (which would need a second connection the Mac cannot accept).
     private var statusSnapshotTimer: DispatchSourceTimer?
@@ -977,6 +984,38 @@ class StreamingServer {
                 }
                 debugLog("Headless rescue command received from tablet")
                 onHeadlessRescueRequested?()
+
+            case WireMessage.applyMacSettings:
+                // Type + 4 high-bit-encoded length bytes (big-endian, 7 bits
+                // each) + high-bit ASCII JSON. The length is essential: a full
+                // settings object is ~500 bytes and TCP can split it anywhere,
+                // so a "read until a low byte" scan would parse a partial JSON
+                // and then mistake the next payload byte for a message type.
+                // The length bytes are high-bit too, so old hosts skip them.
+                guard inputBuffer.count >= 5 else { return }
+                let lengthBytes = (1...4).map { inputByte(at: $0) }
+                guard lengthBytes.allSatisfy({ $0 & 0x80 != 0 }) else {
+                    debugLog("Malformed Mac settings length — ignoring")
+                    consumeInputBytes(1)
+                    continue
+                }
+                // Four 7-bit groups: 21 + 14 + 7 + 0 = 28 bits total.
+                let jsonLength = lengthBytes.reduce(0) { ($0 << 7) | Int($1 & 0x7F) }
+                guard jsonLength > 0, jsonLength <= 16_384 else {
+                    debugLog("Implausible Mac settings length \(jsonLength) — ignoring")
+                    consumeInputBytes(5)
+                    continue
+                }
+                guard inputBuffer.count >= 5 + jsonLength else { return }
+                let payload = (5..<(5 + jsonLength)).map { inputByte(at: $0) & 0x7F }
+                consumeInputBytes(5 + jsonLength)
+                guard let json = String(bytes: payload, encoding: .utf8),
+                      json.contains("\"set_mac_settings\"") else {
+                    debugLog("Unknown Mac settings command — ignoring")
+                    continue
+                }
+                debugLog("Mac settings command received from tablet")
+                onMacSettingsRequested?(json)
 
             case WireMessage.clientOrientationChanged:
                 // Type + one high-bit byte: 0x80 | (rotation / 90).

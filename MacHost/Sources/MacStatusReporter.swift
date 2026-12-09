@@ -19,8 +19,32 @@ enum MacStatusReporter {
         let display: DisplayState
         let pipeline: PipelineState
         let audio: AudioState
+        /// Editable settings for the tablet's remote settings page. Excludes
+        /// port and pairing tokens, which would break the control connection.
+        let settings: SettingsState
         let lastError: String?
         let updatedAt: String
+    }
+
+    struct SettingsState: Encodable {
+        let preset: String
+        let resolution: String
+        let rotation: Int
+        let dynamicOrientation: Bool
+        let flipHorizontal: Bool
+        let flipVertical: Bool
+        let hiDPI: Bool
+        let refreshRate: Int
+        let bitrate: Int
+        let quality: String
+        let gamingBoost: Bool
+        let touchEnabled: Bool
+        let tabletAsMain: Bool
+        let mirrorMode: Bool
+        let rememberLayout: Bool
+        let audioMode: String
+        let autoStart: Bool
+        let startupMode: String
     }
 
     struct AppState: Encodable {
@@ -136,6 +160,26 @@ enum MacStatusReporter {
                 capturing: audioCapture != nil,
                 muted: settings.audioOutputMode != .tabletOnly,
                 outputMuted: SystemOutputMuter.shared.isCurrentlyMuted
+            ),
+            settings: SettingsState(
+                preset: settings.activePreset,
+                resolution: settings.resolution,
+                rotation: settings.rotation,
+                dynamicOrientation: settings.dynamicOrientation,
+                flipHorizontal: settings.flipHorizontal,
+                flipVertical: settings.flipVertical,
+                hiDPI: settings.hiDPI,
+                refreshRate: settings.refreshRate,
+                bitrate: settings.bitrate,
+                quality: settings.quality,
+                gamingBoost: settings.gamingBoost,
+                touchEnabled: settings.touchEnabled,
+                tabletAsMain: settings.tabletAsMain,
+                mirrorMode: settings.mirrorMode,
+                rememberLayout: settings.rememberLayout,
+                audioMode: settings.audioOutputMode.rawValue,
+                autoStart: settings.autoStartStreamingOnLaunch,
+                startupMode: settings.startupMode.rawValue
             ),
             lastError: lastError.flatMap { $0.isEmpty ? nil : $0 },
             updatedAt: formatter.string(from: now)
