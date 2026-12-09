@@ -48,7 +48,7 @@ It creates a true virtual display on macOS — drag windows onto the tablet like
 ## Features
 
 - **USB-C or wireless** — USB-C sets up `adb reverse` automatically; wireless pairs once with a QR code and auto-reconnects.
-- **True virtual display** — extend your Mac desktop onto the tablet, or mirror a display.
+- **True virtual display** — choose **Extend beside Mac**, **Extend as main**, or **Mirror a display** from one Display mode picker on the Mac or in the Android remote editor.
 - **Safe waiting display** — if the server starts before the tablet connects, the virtual display parks beside a physical screen instead of stealing the menu bar, Dock and new windows. The saved tablet-as-main layout applies only after a real client connects.
 - **Remembered arrangement** — where each physical display sits is saved too, so an order you set in System Settings survives a server restart instead of being recomputed in hot-plug order.
 - **Follow tablet position** — lay the tablet flat for a wide display, stand it upright for a tall one. The Mac reshapes the virtual display, restarts the server and the tablet reconnects automatically. Both sides must opt in.
@@ -127,6 +127,10 @@ Turn on **Follow tablet position** in Mac Settings → Display and in the Androi
 If the Mac server starts first — after a reboot, or in Wireless mode before the Android app is opened — the virtual display stays parked beside the physical display. Your saved Extend/Mirror setting and tablet-as-main choice are untouched; once a tablet connects, the saved layout is applied. When it disconnects, the physical display becomes main again. On a truly headless Mac with no physical screen, the virtual display remains main so there is still somewhere to put windows.
 
 The saved layout includes every online display's position, keyed by its stable display UUID. Reordering the tablet, monitor and MacBook in System Settings while streaming is remembered and restored after a server restart; the parked waiting position is never saved over it.
+
+### Display mode
+
+`Extend beside Mac` makes the tablet a second desktop while the menu bar and Dock stay on the Mac. `Extend as main` moves the menu bar and Dock to the tablet — useful for a screenless MacBook. `Mirror a display` copies the chosen panel. The same three choices appear in Mac Settings → Display Layout and in the Android **Mac** editor; switching between the two Extend choices is applied live without a server restart.
 
 ### Screenless Mac rescue
 

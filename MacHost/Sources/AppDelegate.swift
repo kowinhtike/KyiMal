@@ -94,7 +94,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Physical display being copied in touch-display mode. Nil in the normal
     /// virtual-display flow.
     /// Mode the running server was built for.
-    private var runningDisplayMode: DisplayMode?
+    private var runningMirrorMode: Bool?
     var isDaemonMode = false // Deprecated: keeping variable for ABI compatibility but unused
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -412,16 +412,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        // Switching between Extend / Mirror / Touch display changes whether a
-        // virtual display exists at all, so it needs a full server restart —
-        // the same way a resolution or connection-mode change does. Debounced
-        // because the mode setter can flip two booleans back to back.
+        // Switching between Extend and Mirror changes the display topology,
+        // so it needs a full server restart. Moving the main slot within
+        // Extend is only a layout change and is applied live instead.
         settings.objectWillChange
             .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self, self.settings.isRunning, !self.isSwitchingProfile else { return }
-                guard let running = self.runningDisplayMode,
-                      running != self.settings.displayMode else { return }
+                guard let running = self.runningMirrorMode,
+                      running != self.settings.displayMode.isMirror else { return }
                 self.restartRunningServer(reason: "Display mode changed to \(self.settings.displayMode.label)")
             }
             .store(in: &cancellables)
@@ -543,7 +542,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         defer { isSwitchingProfile = false }
 
         let beforeShape = settings.profileSettings.displayShape
-        let beforeDisplayMode = settings.displayMode
+        let beforeMirrorMode = settings.mirrorMode
         let beforeRotation = settings.rotation
         let beforeFlipH = settings.flipHorizontal
         let beforeFlipV = settings.flipVertical
@@ -616,7 +615,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         persistCurrentProfile()
 
         let shapeChanged = settings.profileSettings.displayShape != beforeShape
-        let layoutChanged = settings.displayMode != beforeDisplayMode
+        let layoutChanged = settings.mirrorMode != beforeMirrorMode
         let tabletAsMainChanged = settings.tabletAsMain != beforeTabletAsMain
         let connectionModeChanged = settings.connectionMode != beforeConnectionMode
         let transformChanged = settings.rotation != beforeRotation ||
@@ -806,7 +805,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             // A mode switch needs a different startup path; the observer below
             // normally handles it, this covers a click racing the debounce.
-            if self.runningDisplayMode != self.settings.displayMode {
+            if self.runningMirrorMode != self.settings.displayMode.isMirror {
                 self.restartRunningServer(reason: "Display mode changed to \(self.settings.displayMode.label)")
                 return
             }
@@ -1062,7 +1061,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             virtualDisplayManager = manager
             try createVirtualDisplay(on: manager)
-            runningDisplayMode = settings.displayMode
+            runningMirrorMode = settings.displayMode.isMirror
 
             await MainActor.run {
                 settings.displayCreated = true
@@ -1576,7 +1575,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         audioCapture = nil
         streamingServer = nil
         virtualDisplayManager = nil
-        runningDisplayMode = nil
+        runningMirrorMode = nil
         currentWirelessDevice = nil
 
         settings.isRunning = false

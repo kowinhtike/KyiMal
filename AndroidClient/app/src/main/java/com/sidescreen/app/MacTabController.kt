@@ -40,12 +40,11 @@ class MacTabController(
     private val audioSpinner: Spinner = view.findViewById(R.id.macAudioSpinner)
     private val startupSpinner: Spinner = view.findViewById(R.id.macStartupSpinner)
     private val connectionSpinner: Spinner = view.findViewById(R.id.macConnectionSpinner)
+    private val displayModeSpinner: Spinner = view.findViewById(R.id.macDisplayModeSpinner)
 
     private val autoStartSwitch: SwitchMaterial = view.findViewById(R.id.macAutoStartSwitch)
     private val dynamicSwitch: SwitchMaterial = view.findViewById(R.id.macDynamicSwitch)
     private val touchSwitch: SwitchMaterial = view.findViewById(R.id.macTouchSwitch)
-    private val tabletMainSwitch: SwitchMaterial = view.findViewById(R.id.macTabletMainSwitch)
-    private val mirrorSwitch: SwitchMaterial = view.findViewById(R.id.macMirrorSwitch)
     private val hiDpiSwitch: SwitchMaterial = view.findViewById(R.id.macHiDpiSwitch)
     private val gamingSwitch: SwitchMaterial = view.findViewById(R.id.macGamingSwitch)
     private val flipHSwitch: SwitchMaterial = view.findViewById(R.id.macFlipHSwitch)
@@ -67,6 +66,8 @@ class MacTabController(
     private val audioLabels = arrayOf("Tablet only", "Mac only", "Both")
     private val startupValues = arrayOf("usb", "wireless")
     private val startupLabels = arrayOf("USB", "Wireless")
+    private val displayModeLabels =
+        arrayOf("Extend beside Mac", "Extend as main", "Mirror a display")
 
     private val resolutionValues =
         mutableListOf(
@@ -80,6 +81,8 @@ class MacTabController(
     private var userEdited = false
     private var awaitingAck = false
     private val boundSpinnerPositions = mutableMapOf<Spinner, Int>()
+    /** Last Extend choice, kept while Mirror is selected just like on the Mac. */
+    private var displayModeTabletAsMain = false
 
     private val resolutionAdapter = lightSpinnerAdapter(resolutionValues)
 
@@ -93,6 +96,7 @@ class MacTabController(
         audioSpinner.adapter = simpleAdapter(audioLabels)
         startupSpinner.adapter = simpleAdapter(startupLabels)
         connectionSpinner.adapter = simpleAdapter(startupLabels)
+        displayModeSpinner.adapter = simpleAdapter(displayModeLabels)
 
         pageToggle.check(R.id.macTabThisDevice)
         pageToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -118,6 +122,7 @@ class MacTabController(
             audioSpinner,
             startupSpinner,
             connectionSpinner,
+            displayModeSpinner,
         ).forEach { spinner ->
             spinner.setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(
@@ -129,6 +134,9 @@ class MacTabController(
                     if (isBinding || boundSpinnerPositions[spinner] == position) return
                     userEdited = true
                     settingsStatus.text = "Unsaved changes on this tablet."
+                    if (spinner === displayModeSpinner && position < 2) {
+                        displayModeTabletAsMain = position == 1
+                    }
                     if (spinner === presetSpinner) applyPresetDefaults(position)
                 }
 
@@ -136,7 +144,7 @@ class MacTabController(
             })
         }
         listOf(
-            autoStartSwitch, dynamicSwitch, touchSwitch, tabletMainSwitch, mirrorSwitch,
+            autoStartSwitch, dynamicSwitch, touchSwitch,
             hiDpiSwitch, gamingSwitch, flipHSwitch, flipVSwitch, rememberSwitch,
         ).forEach { switch ->
             switch.setOnCheckedChangeListener { _, _ ->
@@ -226,7 +234,9 @@ class MacTabController(
             bindSelect(audioSpinner, 0)
             bindSelect(startupSpinner, 0)
             bindSelect(connectionSpinner, 0)
-            listOf(autoStartSwitch, dynamicSwitch, touchSwitch, tabletMainSwitch, mirrorSwitch,
+            displayModeTabletAsMain = false
+            bindSelect(displayModeSpinner, 0)
+            listOf(autoStartSwitch, dynamicSwitch, touchSwitch,
                 hiDpiSwitch, gamingSwitch, flipHSwitch, flipVSwitch, rememberSwitch)
                 .forEach { it.isChecked = false }
             finishBinding("Waiting for Mac settings…")
@@ -243,12 +253,15 @@ class MacTabController(
         bindSelect(audioSpinner, indexOf(audioValues, settings.audioMode, 0))
         bindSelect(startupSpinner, indexOf(startupValues, settings.startupMode, 0))
         bindSelect(connectionSpinner, indexOf(startupValues, settings.connectionMode, 0))
+        displayModeTabletAsMain = settings.tabletAsMain
+        bindSelect(
+            displayModeSpinner,
+            if (settings.mirrorMode) 2 else if (settings.tabletAsMain) 1 else 0,
+        )
 
         autoStartSwitch.isChecked = settings.autoStart
         dynamicSwitch.isChecked = settings.dynamicOrientation
         touchSwitch.isChecked = settings.touchEnabled
-        tabletMainSwitch.isChecked = settings.tabletAsMain
-        mirrorSwitch.isChecked = settings.mirrorMode
         hiDpiSwitch.isChecked = settings.hiDPI
         gamingSwitch.isChecked = settings.gamingBoost
         flipHSwitch.isChecked = settings.flipHorizontal
@@ -305,6 +318,9 @@ class MacTabController(
             settingsStatus.text = "No Mac settings received yet."
             return
         }
+        val modePosition = displayModeSpinner.selectedItemPosition
+        val tabletAsMain = if (modePosition == 2) displayModeTabletAsMain else modePosition == 1
+        val mirrorMode = modePosition == 2
         val edited =
             base.copy(
                 preset = presetValues.getOrNull(presetSpinner.selectedItemPosition) ?: base.preset,
@@ -319,8 +335,8 @@ class MacTabController(
                 autoStart = autoStartSwitch.isChecked,
                 dynamicOrientation = dynamicSwitch.isChecked,
                 touchEnabled = touchSwitch.isChecked,
-                tabletAsMain = tabletMainSwitch.isChecked,
-                mirrorMode = mirrorSwitch.isChecked,
+                tabletAsMain = tabletAsMain,
+                mirrorMode = mirrorMode,
                 hiDPI = hiDpiSwitch.isChecked,
                 gamingBoost = gamingSwitch.isChecked,
                 flipHorizontal = flipHSwitch.isChecked,

@@ -233,4 +233,32 @@ final class DisplayLayoutTests: XCTestCase {
 
         defaults.removePersistentDomain(forName: suiteName)
     }
+
+    /// One picker owns both the arrangement type and the main slot. Mirror
+    /// keeps the last Extend choice so switching back is not surprising.
+    func testDisplayModeThreeWayMapping() {
+        let suiteName = "DisplayModeDefaults.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+
+        let settings = DisplaySettings(defaults: defaults)
+        XCTAssertEqual(settings.displayMode, .extendBeside)
+
+        settings.displayMode = .extendMain
+        XCTAssertTrue(settings.tabletAsMain)
+        XCTAssertFalse(settings.mirrorMode)
+        XCTAssertEqual(settings.displayMode, .extendMain)
+
+        settings.displayMode = .mirror
+        XCTAssertTrue(settings.mirrorMode)
+        XCTAssertTrue(settings.tabletAsMain, "the last Extend choice survives a Mirror detour")
+        XCTAssertEqual(settings.displayMode, .mirror)
+
+        settings.displayMode = .extendBeside
+        XCTAssertFalse(settings.tabletAsMain)
+        XCTAssertFalse(settings.mirrorMode)
+        XCTAssertEqual(settings.displayMode, .extendBeside)
+
+        defaults.removePersistentDomain(forName: suiteName)
+    }
 }

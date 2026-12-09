@@ -829,18 +829,6 @@ struct SettingsView: View {
         // Display layout (remembered globally and per tablet)
         FrostedGroupBox(title: "Display Layout", icon: "rectangle.on.rectangle") {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle(isOn: $settings.tabletAsMain) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Keep tablet as main display")
-                            .font(.system(size: 11))
-                        Text("Menu bar and Dock stay on the tablet even when another display is connected.")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-
                 VStack(alignment: .leading, spacing: 4) {
                     Picker("Display mode", selection: Binding(
                         get: { settings.displayMode },
@@ -1825,24 +1813,36 @@ struct RotationButton: View {
 // MARK: - Display Settings
 
 /// How the tablet relates to the Mac's displays. This is only about the
-/// display arrangement — touch is a separate capability and works in both.
+/// display arrangement — touch is a separate capability and works in all
+/// three modes. Main-slot ownership is part of the choice instead of a
+/// second, easily missed toggle below it.
 enum DisplayMode: String, CaseIterable, Identifiable {
-    case extend = "extend"
+    case extendBeside = "extendBeside"
+    case extendMain = "extendMain"
     case mirror = "mirror"
 
     var id: String { rawValue }
 
+    /// Only switching to/from Mirror changes the display topology enough to
+    /// require a full server restart. Moving the main slot does not.
+    var isMirror: Bool { self == .mirror }
+
     var label: String {
         switch self {
-        case .extend: return "Extend desktop"
+        case .extendBeside: return "Extend beside Mac"
+        case .extendMain: return "Extend as main"
         case .mirror: return "Mirror a display"
         }
     }
 
     var help: String {
         switch self {
-        case .extend: return "Tablet becomes a second desktop (main or beside the Mac, as chosen below). Touch works here."
-        case .mirror: return "Tablet shows an exact copy of the chosen display. Touch lands on that same display."
+        case .extendBeside:
+            return "Tablet becomes a second desktop beside the Mac. The menu bar and Dock stay on the Mac."
+        case .extendMain:
+            return "Tablet becomes the main desktop. The menu bar and Dock move to the tablet."
+        case .mirror:
+            return "Tablet shows an exact copy of the chosen display. Touch lands on that same display."
         }
     }
 }
@@ -2006,13 +2006,27 @@ class DisplaySettings: ObservableObject {
     @Published var mirrorTargetID: String {
         didSet { save("mirrorTargetID", mirrorTargetID) }
     }
-    /// Two ways to arrange the tablet. Touch is independent of this choice:
-    /// `Enable Touch Input` in Touch Control works in extend and mirror alike.
+    /// One choice covers both the relationship to the Mac's displays and who
+    /// owns the main slot. The stored booleans stay the source of truth so
+    /// old profiles and the remote settings editor keep working unchanged.
     var displayMode: DisplayMode {
-        get { mirrorMode ? .mirror : .extend }
+        get {
+            if mirrorMode { return .mirror }
+            return tabletAsMain ? .extendMain : .extendBeside
+        }
         set {
-            let mirror = newValue == .mirror
-            if mirrorMode != mirror { mirrorMode = mirror }
+            switch newValue {
+            case .extendBeside:
+                mirrorMode = false
+                tabletAsMain = false
+            case .extendMain:
+                mirrorMode = false
+                tabletAsMain = true
+            case .mirror:
+                // Keep the last Extend choice intact for when the user
+                // switches back; Mirror itself does not own the main slot.
+                mirrorMode = true
+            }
         }
     }
     /// Save the arrangement macOS reports and re-apply it on the next connect.
