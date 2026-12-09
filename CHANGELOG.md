@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Audio output modes on the Mac.** Choose **Tablet only** (default), **Mac only**, or **Both**. Tablet only streams system audio and mutes the Mac speakers while an audio-capable tablet is connected; Mac only stops the audio capture stream entirely, so a screen-only session does no audio capture, conversion or packet sending; Both streams without muting the Mac. A separate ScreenCaptureKit stream is used, and microphone audio is never included.
 
 ### Changed
+- **Simpler settings layout.** The Connection tab is gone; its port and wireless pairing settings now sit at the bottom of General under a short Connection label.
 - **Lower streamed audio latency.** The Android AudioTrack buffer was reduced from roughly 100 ms to about 20 ms, the PCM queue from 16 blocks to 3, and low-latency performance mode is enabled. TCP already runs with no-delay.
 - **Project identity.** The app is now Kyi Mal (ကြည့်မယ်), developed by Ko Win Htike. Upstream Side Screen remains credited under the MIT license.
 - **Local Mac builds use the Kyi Mal name.** DMGs are named `KyiMal-<version>-local.dmg` and `KyiMal-<version>-debug.dmg`. Bundle identifiers, Android package names, the QR scheme and service names are unchanged so existing settings and permissions carry over.

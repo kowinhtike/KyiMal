@@ -73,7 +73,7 @@ struct VisualEffectBlur: NSViewRepresentable {
 
 /// The pages of the settings window, in sidebar order.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case overview, display, connection, general, about
+    case overview, display, general, about
 
     var id: String { rawValue }
 
@@ -81,7 +81,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "Overview"
         case .display: return "Display"
-        case .connection: return "Connection"
         case .general: return "General"
         case .about: return "About"
         }
@@ -91,7 +90,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "house"
         case .display: return "display"
-        case .connection: return "network"
         case .general: return "gearshape"
         case .about: return "info.circle"
         }
@@ -334,7 +332,6 @@ struct SettingsView: View {
         switch pane {
         case .overview: overviewPane
         case .display: displayPane
-        case .connection: connectionPane
         case .general: generalPane
         case .about: AboutContent(updater: updater)
         }
@@ -1132,8 +1129,21 @@ struct SettingsView: View {
         }
     }
 
+    /// Connection settings live at the bottom of General: the old tab held
+    /// only a port field (and, in wireless mode, the pairing section).
     @ViewBuilder
-    private var connectionPane: some View {
+    private var connectionSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Connection")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.secondary)
+
+            connectionDetails
+        }
+    }
+
+    @ViewBuilder
+    private var connectionDetails: some View {
         // Network Settings (port — applies to both modes; listener binds on it)
         FrostedGroupBox(title: "Network Settings", icon: "network") {
             VStack(alignment: .leading, spacing: 8) {
@@ -1333,6 +1343,8 @@ struct SettingsView: View {
         } message: {
             Text("This will reset all settings to default values.")
         }
+
+        connectionSection
     }
 
     // MARK: - Shared pieces
