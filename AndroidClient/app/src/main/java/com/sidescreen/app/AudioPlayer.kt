@@ -31,8 +31,11 @@ class AudioPlayer(
 
     private var track: AudioTrack? = null
     private var writer: Job? = null
+
+    // Mac sends 20 ms PCM blocks. Keeping only three of them bounds queue
+    // delay to ~60 ms; a deeper queue just holds audio that is already late.
     private fun newQueue() = Channel<Any>(
-        capacity = 16,
+        capacity = 3,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     private var queue = newQueue()
@@ -65,8 +68,11 @@ class AudioPlayer(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build()
                 )
-                .setBufferSizeInBytes(maxOf(bufferSize, SAMPLE_RATE / 10 * 4))
+                // ~20 ms instead of the old ~100 ms. getMinBufferSize already
+                // accounts for the device's fast-mixer floor, so never go below it.
+                .setBufferSizeInBytes(maxOf(bufferSize, SAMPLE_RATE / 50 * 4))
                 .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
 
             newTrack.play()

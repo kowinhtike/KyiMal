@@ -273,6 +273,12 @@ class StreamingServer {
     private var clientSupportsDesktopGeometry = false
     /// Set when the client opts in via type 20. Gates audio frame sends.
     private var clientSupportsAudio = false
+    /// Fired when an audio-capable client appears or goes away. The owner uses
+    /// it to mute the Mac speakers only while the tablet can actually play.
+    var onAudioClientChanged: ((Bool) -> Void)?
+    /// True only while an audio-capable client is connected. Used when audio
+    /// capture starts after the client has already opted in.
+    var isAudioClientConnected: Bool { clientSupportsAudio && connectionReady && !isStopped }
     /// Type 18 identity of the connected client, if it sent one.
     private var clientIdentity: DeviceIdentity?
     /// Name from the wireless auth handshake (nil over USB).
@@ -390,7 +396,7 @@ class StreamingServer {
         clientDecodeLimits = nil
         clientDecodeLimitTable = nil
         clientSupportsDesktopGeometry = false
-        clientSupportsAudio = false
+        clearAudioClientState()
         clientIdentity = nil
         handshakeDeviceName = nil
         startupPrepared = false
@@ -407,9 +413,11 @@ class StreamingServer {
                 self?.onConnectionReady(newConnection)
             case .failed(let error):
                 debugLog("Connection failed: \(error)")
+                self?.clearAudioClientState()
                 self?.onClientDisconnected?()
             case .cancelled:
                 debugLog("Connection cancelled")
+                self?.clearAudioClientState()
                 self?.onClientDisconnected?()
             default:
                 break
@@ -901,6 +909,7 @@ class StreamingServer {
                 if !clientSupportsAudio {
                     clientSupportsAudio = true
                     debugLog("Client can play streamed system audio")
+                    onAudioClientChanged?(true)
                 }
 
             case WireMessage.clientOrientationChanged:
@@ -1024,6 +1033,16 @@ class StreamingServer {
         }
     }
 
+    /// Clear the audio capability and announce it exactly once. Called on new
+    /// connections, disconnects and full server stops so the Mac speakers can
+    /// never stay muted after the tablet stops listening.
+    private func clearAudioClientState() {
+        guard clientSupportsAudio else { return }
+        clientSupportsAudio = false
+        onAudioClientChanged?(false)
+        debugLog("Audio client gone — Mac output can be restored")
+    }
+
     /// Send one interleaved PCM block. Only called while the Mac's audio
     /// toggle is on AND the client opted in, so neither side does any work
     /// for screen-only sessions.
@@ -1104,6 +1123,7 @@ class StreamingServer {
     func stop() {
         isStopped = true
         isReceiving = false
+        clearAudioClientState()
 
         // Wait for pending operations before cancelling
         frameQueue.sync {}

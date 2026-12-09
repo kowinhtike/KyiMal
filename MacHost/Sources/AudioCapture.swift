@@ -17,6 +17,7 @@ final class AudioCapture {
 
     private var stream: SCStream?
     private var output: AudioStreamOutput?
+    private let outputMuter = SystemOutputMuter.shared
 
     var isRunning: Bool { stream != nil }
 
@@ -73,7 +74,19 @@ final class AudioCapture {
         }
     }
 
+    /// Mute the Mac speakers only while an audio-capable tablet is actually
+    /// listening. The toggle alone starts capture; it must not silence the Mac
+    /// when no tablet is connected.
+    func setOutputMuted(_ muted: Bool) {
+        if muted {
+            outputMuter.mute()
+        } else {
+            outputMuter.restore()
+        }
+    }
+
     func stop() {
+        outputMuter.restore()
         let oldStream = stream
         stream = nil
         output?.onAudio = nil

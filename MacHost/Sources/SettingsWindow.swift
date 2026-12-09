@@ -1276,22 +1276,26 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Stream System Audio")
+                        Text("Audio Output")
                             .font(.system(size: 12, weight: .medium))
-                        Text("Play Mac sound on the tablet")
+                        Text("Where Mac system audio should be heard")
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
                     }
                     Spacer()
-                    Toggle("", isOn: $settings.streamSystemAudio)
-                        .labelsHidden()
                 }
 
-                Text(settings.streamSystemAudio
-                     ? "System audio is captured on a separate stream. Microphone is not included."
-                     : "Screen only — no audio is captured, processed or sent.")
+                Picker("", selection: $settings.audioOutputMode) {
+                    ForEach(AudioOutputMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                Text(settings.audioOutputMode.detail)
                     .font(.system(size: 10))
-                    .foregroundColor(settings.streamSystemAudio ? .secondary : .orange)
+                    .foregroundColor(settings.audioOutputMode == .macOnly ? .orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1870,6 +1874,33 @@ enum QuickPreset: String, CaseIterable, Identifiable {
     }
 }
 
+/// Where the Mac's system audio should be heard. `tabletOnly` is the default:
+/// it keeps the old default-on behaviour but mutes the Mac while the tablet
+/// plays, so there is only one copy of the sound.
+enum AudioOutputMode: String, CaseIterable, Identifiable {
+    case tabletOnly = "tabletOnly"
+    case macOnly = "macOnly"
+    case both = "both"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .tabletOnly: return "Tablet"
+        case .macOnly: return "Mac"
+        case .both: return "Both"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .tabletOnly: return "Tablet sound only — Mac speakers are muted while it plays"
+        case .macOnly: return "Mac sound only — no audio is captured or sent"
+        case .both: return "Mac and tablet together"
+        }
+    }
+}
+
 class DisplaySettings: ObservableObject {
     private let defaults = UserDefaults.standard
     private let keyPrefix = "SideScreen_"
@@ -1926,15 +1957,19 @@ class DisplaySettings: ObservableObject {
     @Published var touchEnabled: Bool {
         didSet { save("touchEnabled", touchEnabled) }
     }
-    /// Stream the Mac's system audio to the tablet. Default on. Turning it
-    /// off stops the audio capture stream entirely — no buffers, no encoding,
-    /// no network packets — so the session stays screen-only.
-    @Published var streamSystemAudio: Bool {
+    /// Where system audio should be heard. `macOnly` stops the audio capture
+    /// stream entirely — no buffers, no encoding, no network packets — so the
+    /// session stays screen-only. Default is `tabletOnly` (the old default-on
+    /// behaviour) with the Mac speakers muted while the tablet plays.
+    @Published var audioOutputMode: AudioOutputMode {
         didSet {
-            save("streamSystemAudio", streamSystemAudio)
-            onStreamSystemAudioChanged?(streamSystemAudio)
+            save("audioOutputMode", audioOutputMode.rawValue)
+            onAudioOutputModeChanged?(audioOutputMode)
         }
     }
+
+    /// Kept as a convenience for the "is audio streaming at all?" question.
+    var streamSystemAudio: Bool { audioOutputMode != .macOnly }
     @Published var connectionMode: ConnectionMode {
         didSet { save("connectionMode", connectionMode.rawValue) }
     }
@@ -2012,8 +2047,9 @@ class DisplaySettings: ObservableObject {
     }
 
     var onToggleServer: (() -> Void)?
-    /// Start/stop the separate audio capture stream without restarting video.
-    var onStreamSystemAudioChanged: ((Bool) -> Void)?
+    /// Start/stop the separate audio capture stream and apply the chosen
+    /// Mac-speaker policy without restarting video.
+    var onAudioOutputModeChanged: ((AudioOutputMode) -> Void)?
     /// Re-apply the chosen layout to the live virtual display without
     /// restarting the stream.
     var onApplyLayout: (() -> Void)?
@@ -2044,7 +2080,15 @@ class DisplaySettings: ObservableObject {
         self.customWidth = defaults.object(forKey: keyPrefix + "customWidth") as? Int ?? 1920
         self.customHeight = defaults.object(forKey: keyPrefix + "customHeight") as? Int ?? 1200
         self.touchEnabled = defaults.object(forKey: keyPrefix + "touchEnabled") as? Bool ?? true
-        self.streamSystemAudio = defaults.object(forKey: keyPrefix + "streamSystemAudio") as? Bool ?? true
+        // Migrate the old on/off switch. On becomes tablet-only (the default
+        // streaming behaviour); off becomes mac-only (screen-only session).
+        if let savedMode = defaults.string(forKey: keyPrefix + "audioOutputMode"),
+           let mode = AudioOutputMode(rawValue: savedMode) {
+            self.audioOutputMode = mode
+        } else {
+            let oldStreamEnabled = defaults.object(forKey: keyPrefix + "streamSystemAudio") as? Bool ?? true
+            self.audioOutputMode = oldStreamEnabled ? .tabletOnly : .macOnly
+        }
         let modeRaw = defaults.string(forKey: keyPrefix + "connectionMode") ?? ConnectionMode.usb.rawValue
         self.connectionMode = ConnectionMode(rawValue: modeRaw) ?? .usb
         self.autoStartStreamingOnLaunch = defaults.object(forKey: keyPrefix + "autoStartStreamingOnLaunch") as? Bool ?? false
@@ -2285,7 +2329,7 @@ class DisplaySettings: ObservableObject {
     func resetToDefaults() {
         let keys = ["resolution", "refreshRate", "hiDPI", "bitrate", "quality",
                     "gamingBoost", "activePreset", "port", "rotation", "dynamicOrientation", "flipHorizontal", "flipVertical", "showAllResolutions",
-                    "customWidth", "customHeight", "touchEnabled", "streamSystemAudio", "autoStartStreamingOnLaunch", "startupMode",
+                    "customWidth", "customHeight", "touchEnabled", "audioOutputMode", "streamSystemAudio", "autoStartStreamingOnLaunch", "startupMode",
                     "tabletAsMain", "mirrorMode", "rememberLayout",
                     "positionX", "positionY", "hasPosition"]
         for key in keys {
@@ -2308,7 +2352,7 @@ class DisplaySettings: ObservableObject {
         customWidth = 1920
         customHeight = 1200
         touchEnabled = true
-        streamSystemAudio = true
+        audioOutputMode = .tabletOnly
         autoStartStreamingOnLaunch = false
         startupMode = .usb
         tabletAsMain = false

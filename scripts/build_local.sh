@@ -26,11 +26,11 @@ pkill -x SideScreen 2>/dev/null || true
 echo "==> Building version $VERSION"
 cd "$ROOT_DIR/MacHost"
 if [ "$UNIVERSAL" = "1" ]; then
-    swift build -c release --arch arm64 --arch x86_64
-    BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+    swift build -c release --disable-sandbox --arch arm64 --arch x86_64
+    BIN_DIR="$(swift build -c release --disable-sandbox --arch arm64 --arch x86_64 --show-bin-path)"
 else
-    swift build -c release
-    BIN_DIR="$(swift build -c release --show-bin-path)"
+    swift build -c release --disable-sandbox
+    BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path)"
 fi
 
 APP_DIR="$ROOT_DIR/KyiMal.app"

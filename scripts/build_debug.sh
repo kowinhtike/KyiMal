@@ -27,8 +27,8 @@ pkill -x SideScreenDebug 2>/dev/null || true
 
 echo "==> Building version $VERSION (debug variant)"
 cd "$ROOT_DIR/MacHost"
-swift build -c release
-BIN_DIR="$(swift build -c release --show-bin-path)"
+swift build -c release --disable-sandbox
+BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path)"
 
 APP_DIR="$ROOT_DIR/KyiMalDebug.app"
 echo "==> Creating $APP_DIR"

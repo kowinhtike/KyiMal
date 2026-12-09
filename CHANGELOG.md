@@ -16,9 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Cleaner Display settings.** Detailed resolution, orientation, layout, frame-rate and streaming controls appear only after choosing Customize. Other presets show a compact Current setup card.
 - **Persisted display layout.** Tablet-as-main, mirror/extend and arrangement are remembered per tablet and restored on every connect, including auto-start after login.
 - **Headless UX.** One-Tap Headless Setup configures login, auto-start and layout in one action. Android has an opt-in auto-connect on launch with retries.
-- **System audio streaming.** A default-on “Stream System Audio” switch on the Mac sends the Mac's system audio to the tablet speaker alongside the display. It uses a separate ScreenCaptureKit stream: switching it off stops the capture stream entirely, so a screen-only session does no audio capture, conversion or packet sending. Microphone audio is never included.
+- **Audio output modes on the Mac.** Choose **Tablet only** (default), **Mac only**, or **Both**. Tablet only streams system audio and mutes the Mac speakers while an audio-capable tablet is connected; Mac only stops the audio capture stream entirely, so a screen-only session does no audio capture, conversion or packet sending; Both streams without muting the Mac. A separate ScreenCaptureKit stream is used, and microphone audio is never included.
 
 ### Changed
+- **Lower streamed audio latency.** The Android AudioTrack buffer was reduced from roughly 100 ms to about 20 ms, the PCM queue from 16 blocks to 3, and low-latency performance mode is enabled. TCP already runs with no-delay.
 - **Project identity.** The app is now Kyi Mal (ကြည့်မယ်), developed by Ko Win Htike. Upstream Side Screen remains credited under the MIT license.
 - **Local Mac builds use the Kyi Mal name.** DMGs are named `KyiMal-<version>-local.dmg` and `KyiMal-<version>-debug.dmg`. Bundle identifiers, Android package names, the QR scheme and service names are unchanged so existing settings and permissions carry over.
 
@@ -26,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **HyperOS orientation reporting.** Tablet orientation now uses the live display aspect ratio instead of `Display.Mode.physicalWidth/Height`, which some HyperOS builds report in the current orientation.
 - **Settings window can be dragged again.** The full-window blur view was swallowing mouse-downs; it no longer intercepts hit-testing, and the top band is now a native drag handle.
 - **Audio playback survives reconnects.** The Android AudioTrack is now released on its writer coroutine instead of the UI thread, avoiding “Unable to retrieve AudioTrack pointer” during disconnect/reconnect.
+- **No doubled audio on the Mac.** In Tablet only mode the Mac output is muted only while an audio-capable tablet is connected, and the original volume is restored on disconnect, stop, quit, or output-device change. ScreenCaptureKit captures the system mix before the output fader, so muting the speakers does not silence the stream.
 
 ---
 

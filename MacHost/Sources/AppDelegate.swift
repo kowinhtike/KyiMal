@@ -460,17 +460,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        settings.onStreamSystemAudioChanged = { [weak self] enabled in
+        settings.onAudioOutputModeChanged = { [weak self] mode in
             guard let self else { return }
             Task { @MainActor in
                 guard self.settings.isRunning else { return }
-                if enabled {
-                    self.startAudioCaptureIfNeeded()
-                } else {
-                    self.audioCapture?.stop()
-                    self.audioCapture = nil
-                    debugLog("System audio disabled — session is screen-only")
-                }
+                self.applyAudioOutputMode(mode)
             }
         }
         settings.onApplyLayout = { [weak self] in
@@ -761,6 +755,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self.settings.clientConnected = true
                 }
             }
+            // The Mac speakers are muted only while a tablet that can play
+            // streamed audio is connected. Screen-only tablets, and a running
+            // server with no tablet, leave the Mac output alone.
+            streamingServer?.onAudioClientChanged = { [weak self] active in
+                guard let self else { return }
+                Task { @MainActor in
+                    self.audioCapture?.setOutputMuted(
+                        active && self.settings.audioOutputMode == .tabletOnly
+                    )
+                }
+            }
             // Runs synchronously on the server's network queue BEFORE the
             // display config is sent, so the config below carries the right
             // dimensions for the negotiated codec.
@@ -942,8 +947,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// Audio is a completely separate stream. When the toggle is off this
-    /// returns immediately: no SCStream, no PCM conversion, no packets.
+    /// Apply a new output choice without touching video. Mac-only tears the
+    /// audio stream down completely; the other two modes share one capture
+    /// stream and differ only in whether the Mac speakers are muted.
+    @MainActor
+    private func applyAudioOutputMode(_ mode: AudioOutputMode) {
+        switch mode {
+        case .macOnly:
+            audioCapture?.stop()
+            audioCapture = nil
+            debugLog("Audio output: Mac only — session is screen-only")
+        case .tabletOnly, .both:
+            startAudioCaptureIfNeeded()
+            let shouldMute = mode == .tabletOnly && (streamingServer?.isAudioClientConnected ?? false)
+            audioCapture?.setOutputMuted(shouldMute)
+            debugLog("Audio output: \(mode.rawValue)")
+        }
+    }
+
+    /// Audio is a completely separate stream. In Mac-only mode this returns
+    /// immediately: no SCStream, no PCM conversion, no packets.
     private func startAudioCaptureIfNeeded() {
         guard settings.streamSystemAudio, audioCapture == nil else { return }
 
@@ -957,6 +980,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task { [weak self] in
             do {
                 try await capture.start(displayID: displayID)
+                guard let self else { return }
+                // The client may have opted in while startCapture() was in
+                // flight. Apply the latest state instead of waiting for
+                // another capability message that will never arrive.
+                if self.audioCapture === capture {
+                    let shouldMute = self.settings.audioOutputMode == .tabletOnly
+                        && (self.streamingServer?.isAudioClientConnected ?? false)
+                    capture.setOutputMuted(shouldMute)
+                }
             } catch {
                 guard let self else { return }
                 if self.audioCapture === capture { self.audioCapture = nil }
