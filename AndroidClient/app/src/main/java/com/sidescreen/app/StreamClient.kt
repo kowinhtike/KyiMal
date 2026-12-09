@@ -768,6 +768,23 @@ class StreamClient(
         }
     }
 
+    /** Type 26: ask the already-running Mac app to start its server. */
+    fun sendStartServerCommand() {
+        if (!isConnected || !displayConfigReceived) return
+        val packet = MacStatusWire.encodeStartServerCommand()
+        touchScope.launch {
+            try {
+                outputStream?.let { out ->
+                    out.write(packet)
+                    out.flush()
+                }
+                diagLog("Sent start-server command")
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not send start-server command", e)
+            }
+        }
+    }
+
     /**
      * Send a ping to measure round-trip latency through the USB connection
      */

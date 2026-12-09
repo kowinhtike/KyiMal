@@ -440,6 +440,12 @@ class MainActivity : AppCompatActivity() {
             disconnect()
         }
 
+        // Headless rescue must work even when the local panel is the only UI
+        // available (Mac server stopped, so no floating gear and no Mac page).
+        binding.localSuperConnectButton.setOnClickListener {
+            superConnect(null)
+        }
+
         // Advanced settings toggle
         var advancedVisible = false
         binding.showAdvanced.setOnClickListener {
@@ -710,6 +716,40 @@ class MainActivity : AppCompatActivity() {
         client.sendMacSettings(settings)
     }
 
+    /** One button for both states: running app with a stopped server, or app not running. */
+    private fun superConnect(wake: MacStatusWire.WakeTarget?) {
+        val client = streamClient
+        if (client != null && isConnected) {
+            client.sendStartServerCommand()
+            android.widget.Toast
+                .makeText(this, "Starting Mac server…", android.widget.Toast.LENGTH_SHORT)
+                .show()
+            return
+        }
+
+        val target = wake ?: prefs.wakeToken?.let { MacStatusWire.WakeTarget(prefs.wakePort, it) }
+        if (target == null) {
+            android.widget.Toast
+                .makeText(this, "Run Apply rescue setup once on the Mac page", android.widget.Toast.LENGTH_LONG)
+                .show()
+            return
+        }
+
+        android.widget.Toast
+            .makeText(this, "Waking Mac…", android.widget.Toast.LENGTH_SHORT)
+            .show()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = WakeHelperClient.wake(target.port, target.token)
+            runOnUiThread {
+                val message = result.fold(
+                    onSuccess = { "Wake sent — waiting for the Mac" },
+                    onFailure = { "Wake failed: ${it.message ?: "helper not reachable"}" },
+                )
+                android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun setupDraggableOverlay() {
         binding.statusBar.setOnTouchListener { view, event ->
@@ -814,6 +854,7 @@ class MainActivity : AppCompatActivity() {
                 view,
                 onRescueRequested = { sendHeadlessRescueCommand() },
                 onSettingsRequested = { settings -> sendMacSettingsCommand(settings) },
+                onWakeRequested = { target -> superConnect(target) },
             )
         macTabController = macTab
         dialog.setOnDismissListener {
@@ -1468,7 +1509,13 @@ class MainActivity : AppCompatActivity() {
 
         streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
         streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
-        streamClient?.onMacStatusJson = { json -> macTabController?.update(json) }
+        streamClient?.onMacStatusJson = { json ->
+            MacStatusWire.parse(json)?.wake?.let { wake ->
+                prefs.wakeToken = wake.token
+                prefs.wakePort = wake.port
+            }
+            macTabController?.update(json)
+        }
 
         streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical, dynamic ->
             mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic")
@@ -1770,7 +1817,13 @@ class MainActivity : AppCompatActivity() {
 
                 streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
                 streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
-                streamClient?.onMacStatusJson = { json -> macTabController?.update(json) }
+                streamClient?.onMacStatusJson = { json ->
+            MacStatusWire.parse(json)?.wake?.let { wake ->
+                prefs.wakeToken = wake.token
+                prefs.wakePort = wake.port
+            }
+            macTabController?.update(json)
+        }
                 streamClient?.onConnectionFailed = { e ->
                     if (autoConnectInProgress) {
                         mainDiag("auto-connect retry — ${e.message ?: "connection failed"}")

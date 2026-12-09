@@ -397,8 +397,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func macStatusData() -> Data? {
         var launchAtLogin = false
+        var wake = MacStatusReporter.WakeState(installed: false, port: 54_322, token: nil)
         if #available(macOS 13.0, *) {
             launchAtLogin = DaemonManager.shared.isEnabled
+            let info = WakeHelperManager.shared.info()
+            wake = MacStatusReporter.WakeState(
+                installed: info.installed,
+                port: info.port,
+                token: info.token
+            )
         }
         return MacStatusReporter.data(
             settings: settings,
@@ -406,6 +413,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             capture: screenCapture,
             audioCapture: audioCapture,
             launchAtLogin: launchAtLogin,
+            wake: wake,
             lastError: lastRuntimeError
         )
     }
@@ -584,11 +592,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             if #available(macOS 13.0, *) {
                 try DaemonManager.shared.enable()
+                try WakeHelperManager.shared.install()
+                debugLog("Headless rescue: wake helper installed")
             }
             lastRuntimeError = nil
         } catch {
-            lastRuntimeError = "Launch at Login: \(error.localizedDescription)"
-            debugLog("Headless rescue: could not enable Launch at Login — \(error.localizedDescription)")
+            lastRuntimeError = "Headless setup: \(error.localizedDescription)"
+            debugLog("Headless rescue: could not install wake helper — \(error.localizedDescription)")
         }
 
         if settings.isRunning {
@@ -1011,6 +1021,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 Task { @MainActor in
                     await self.applyMacSettingsCommand(json)
+                }
+            }
+            streamingServer?.onStartServerRequested = { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    guard !self.settings.isRunning else { return }
+                    self.lastRuntimeError = nil
+                    await self.startServer(showPermissionPrompt: false)
+                    self.storeMacStatusJSON(self.macStatusData())
+                    self.streamingServer?.refreshMacStatusSnapshot()
                 }
             }
             // Runs synchronously on the server's network queue BEFORE the

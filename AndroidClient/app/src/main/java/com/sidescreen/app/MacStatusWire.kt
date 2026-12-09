@@ -14,6 +14,7 @@ object MacStatusWire {
     const val MAC_STATUS_SNAPSHOT: Int = 23
     const val APPLY_HEADLESS_PRESET: Int = 24
     const val APPLY_MAC_SETTINGS: Int = 25
+    const val START_MAC_SERVER: Int = 26
 
     private const val RESCUE_COMMAND_JSON = "{\"cmd\":\"headless_rescue\",\"v\":1}"
     private const val SETTINGS_COMMAND = "set_mac_settings"
@@ -40,8 +41,17 @@ object MacStatusWire {
         val startupMode: String,
     )
 
+    /** Loopback wake helper details advertised in the health snapshot. */
+    data class WakeTarget(val port: Int, val token: String)
+
     /** Type 24 packet: `{"cmd":"headless_rescue","v":1}` in 7-bit safe bytes. */
     fun encodeHeadlessRescueCommand(): ByteArray = encodeCommand(APPLY_HEADLESS_PRESET, RESCUE_COMMAND_JSON)
+
+    /** Type 26: one high-bit padding byte so old hosts skip it harmlessly. */
+    fun encodeStartServerCommand(): ByteArray = byteArrayOf(START_MAC_SERVER.toByte(), 0x81.toByte())
+
+    /** One-line command understood by the Mac's loopback wake helper. */
+    fun encodeWakeLine(token: String): ByteArray = "KYML1 $token\n".toByteArray(Charsets.US_ASCII)
 
     /** Type 25 packet carrying the full editable settings object. */
     fun encodeMacSettingsCommand(settings: MacSettings): ByteArray {
@@ -132,6 +142,7 @@ object MacStatusWire {
         val muted: Boolean,
         val outputMuted: Boolean,
         val settings: MacSettings?,
+        val wake: WakeTarget?,
         val lastError: String?,
         val updatedAt: String,
     )
@@ -147,6 +158,16 @@ object MacStatusWire {
             val pipeline = root.optJSONObject("pipeline")
             val audio = root.optJSONObject("audio")
             val settingsObject = root.optJSONObject("settings")
+            val wakeObject = root.optJSONObject("wake")
+            val wakeTarget =
+                wakeObject?.let { w ->
+                    val token = w.optString("token", "")
+                    if (w.optBoolean("installed", false) && token.length == 64) {
+                        WakeTarget(port = w.optInt("port", 54322), token = token)
+                    } else {
+                        null
+                    }
+                }
             val editable =
                 settingsObject?.let { s ->
                     MacSettings(
@@ -203,6 +224,7 @@ object MacStatusWire {
                 muted = audio?.optBoolean("muted", false) ?: false,
                 outputMuted = audio?.optBoolean("outputMuted", false) ?: false,
                 settings = editable,
+                wake = wakeTarget,
                 lastError = nullableString(root.opt("lastError")),
                 updatedAt = root.optString("updatedAt", ""),
             )

@@ -570,6 +570,20 @@
                 app:backgroundTint="#1A4CAF50" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/macWakeButton"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:text="Super connect"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="10dp"
+                app:cornerRadius="16dp"
+                app:strokeColor="#4CAF50"
+                app:backgroundTint="#1A4CAF50" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/macRescueButton"
                 android:layout_width="match_parent"
                 android:layout_height="56dp"

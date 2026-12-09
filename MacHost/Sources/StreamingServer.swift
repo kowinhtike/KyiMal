@@ -67,6 +67,9 @@ private enum WireMessage {
     /// editable Mac settings. The length lets the host wait for a full packet
     /// even when TCP splits it; older hosts skip all high-bit bytes harmlessly.
     static let applyMacSettings: UInt8 = 25
+    /// Client→server: ask the running app to start the server without any Mac
+    /// interaction. One high-bit padding byte keeps old hosts skipping it.
+    static let startMacServer: UInt8 = 26
 }
 
 private extension String {
@@ -307,6 +310,9 @@ class StreamingServer {
     /// Fired with the decoded JSON body of a type 25 settings command. The
     /// owner validates, applies and persists it on the main actor.
     var onMacSettingsRequested: ((String) -> Void)?
+    /// Fired when a type 26 command arrives. The owner starts the server in
+    /// blind-safe mode; the protocol layer never touches capture state.
+    var onStartServerRequested: (() -> Void)?
     /// Timer that keeps the tablet's health page live without polling from
     /// Android (which would need a second connection the Mac cannot accept).
     private var statusSnapshotTimer: DispatchSourceTimer?
@@ -1016,6 +1022,14 @@ class StreamingServer {
                 }
                 debugLog("Mac settings command received from tablet")
                 onMacSettingsRequested?(json)
+
+            case WireMessage.startMacServer:
+                // Type + one high-bit padding byte. The padding makes old
+                // hosts skip the command harmlessly as unknown input.
+                guard inputBuffer.count >= 2 else { return }
+                consumeInputBytes(2)
+                debugLog("Start server command received from tablet")
+                onStartServerRequested?()
 
             case WireMessage.clientOrientationChanged:
                 // Type + one high-bit byte: 0x80 | (rotation / 90).

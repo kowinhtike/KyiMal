@@ -30,6 +30,7 @@ final class MacStatusReporterTests: XCTestCase {
             ),
             pipeline: .init(captureMethod: "ScreenCaptureKit", fps: 60, bitrateMbps: 900, droppedFrames: 2),
             audio: .init(mode: "tabletOnly", capturing: true, muted: false, outputMuted: true),
+            wake: .init(installed: true, port: 54_322, token: "abc123"),
             settings: .init(
                 preset: "sharpText",
                 resolution: "1920x1200",
@@ -65,6 +66,9 @@ final class MacStatusReporterTests: XCTestCase {
         XCTAssertEqual((json["display"] as? [String: Any])?["dynamicOrientation"] as? Bool, true)
         XCTAssertEqual((json["pipeline"] as? [String: Any])?["droppedFrames"] as? Int, 2)
         XCTAssertEqual((json["audio"] as? [String: Any])?["mode"] as? String, "tabletOnly")
+        XCTAssertEqual((json["wake"] as? [String: Any])?["installed"] as? Bool, true)
+        XCTAssertEqual((json["wake"] as? [String: Any])?["port"] as? Int, 54_322)
+        XCTAssertEqual((json["wake"] as? [String: Any])?["token"] as? String, "abc123")
         XCTAssertEqual((json["settings"] as? [String: Any])?["preset"] as? String, "sharpText")
         XCTAssertEqual((json["settings"] as? [String: Any])?["autoStart"] as? Bool, true)
         XCTAssertEqual(json["lastError"] as? String, "last failure")

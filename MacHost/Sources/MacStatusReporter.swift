@@ -19,6 +19,8 @@ enum MacStatusReporter {
         let display: DisplayState
         let pipeline: PipelineState
         let audio: AudioState
+        /// Loopback helper that can launch the app when the server is down.
+        let wake: WakeState
         /// Editable settings for the tablet's remote settings page. Excludes
         /// port and pairing tokens, which would break the control connection.
         let settings: SettingsState
@@ -45,6 +47,12 @@ enum MacStatusReporter {
         let audioMode: String
         let autoStart: Bool
         let startupMode: String
+    }
+
+    struct WakeState: Encodable {
+        let installed: Bool
+        let port: Int
+        let token: String?
     }
 
     struct AppState: Encodable {
@@ -106,6 +114,7 @@ enum MacStatusReporter {
         capture: ScreenCapture?,
         audioCapture: AudioCapture?,
         launchAtLogin: Bool,
+        wake: WakeState,
         lastError: String?,
         now: Date = Date()
     ) -> Snapshot {
@@ -161,6 +170,7 @@ enum MacStatusReporter {
                 muted: settings.audioOutputMode != .tabletOnly,
                 outputMuted: SystemOutputMuter.shared.isCurrentlyMuted
             ),
+            wake: wake,
             settings: SettingsState(
                 preset: settings.activePreset,
                 resolution: settings.resolution,
@@ -192,6 +202,7 @@ enum MacStatusReporter {
         capture: ScreenCapture?,
         audioCapture: AudioCapture?,
         launchAtLogin: Bool,
+        wake: WakeState,
         lastError: String?
     ) -> Data? {
         let snapshot = make(
@@ -200,6 +211,7 @@ enum MacStatusReporter {
             capture: capture,
             audioCapture: audioCapture,
             launchAtLogin: launchAtLogin,
+            wake: wake,
             lastError: lastError
         )
         return try? JSONEncoder().encode(snapshot)

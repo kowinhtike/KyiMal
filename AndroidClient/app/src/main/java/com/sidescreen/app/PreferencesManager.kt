@@ -63,6 +63,16 @@ class PreferencesManager(
         get() = prefs.getBoolean("dynamic_orientation", false)
         set(value) = prefs.edit().putBoolean("dynamic_orientation", value).apply()
 
+    /** Token for the Mac's loopback wake helper, captured from health. */
+    var wakeToken: String?
+        get() = prefs.getString("wake_token", null)
+        set(value) = prefs.edit().putString("wake_token", value).apply()
+
+    /** Port of the Mac's loopback wake helper, captured from health. */
+    var wakePort: Int
+        get() = prefs.getInt("wake_port", 54322)
+        set(value) = prefs.edit().putInt("wake_port", value).apply()
+
     /**
      * Stable identity sent to the Mac (wire type 18) so the host can bring back this tablet's
      * settings every time. Random, generated once; survives reconnects and

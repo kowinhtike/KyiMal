@@ -20,6 +20,7 @@ class MacTabController(
     private val view: View,
     private val onRescueRequested: () -> Unit,
     private val onSettingsRequested: (MacStatusWire.MacSettings) -> Unit,
+    private val onWakeRequested: (MacStatusWire.WakeTarget?) -> Unit,
 ) {
     private val pageToggle: MaterialButtonToggleGroup = view.findViewById(R.id.macPageToggle)
     private val thisDeviceContent: View = view.findViewById(R.id.thisDeviceContent)
@@ -28,6 +29,7 @@ class MacTabController(
     private val details: TextView = view.findViewById(R.id.macStatusDetails)
     private val refreshButton: MaterialButton = view.findViewById(R.id.macRefreshButton)
     private val rescueButton: MaterialButton = view.findViewById(R.id.macRescueButton)
+    private val wakeButton: MaterialButton = view.findViewById(R.id.macWakeButton)
 
     private val presetSpinner: Spinner = view.findViewById(R.id.macPresetSpinner)
     private val resolutionSpinner: Spinner = view.findViewById(R.id.macResolutionSpinner)
@@ -99,6 +101,7 @@ class MacTabController(
             if (macPage) render()
         }
         refreshButton.setOnClickListener { render() }
+        wakeButton.setOnClickListener { onWakeRequested(snapshot?.wake) }
         rescueButton.setOnClickListener { onRescueRequested() }
         applySettingsButton.setOnClickListener { applySettings() }
         revertSettingsButton.setOnClickListener { snapshot?.settings?.let { bindEditor(it) } }

@@ -27,6 +27,18 @@ class MacStatusWireTest {
         assertEquals(23, MacStatusWire.MAC_STATUS_SNAPSHOT)
         assertEquals(24, MacStatusWire.APPLY_HEADLESS_PRESET)
         assertEquals(25, MacStatusWire.APPLY_MAC_SETTINGS)
+        assertEquals(26, MacStatusWire.START_MAC_SERVER)
+    }
+
+    @Test
+    fun wakeCommandsUseTheExpectedFormats() {
+        val start = MacStatusWire.encodeStartServerCommand()
+        assertEquals(MacStatusWire.START_MAC_SERVER.toByte(), start[0])
+        assertEquals(0x81.toByte(), start[1])
+
+        val token = "a".repeat(64)
+        val line = MacStatusWire.encodeWakeLine(token).toString(Charsets.US_ASCII)
+        assertEquals("KYML1 $token\n", line)
     }
 
     @Test
