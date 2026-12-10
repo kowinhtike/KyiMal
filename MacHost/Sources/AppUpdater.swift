@@ -47,4 +47,7 @@ enum AppInfo {
     static let upstream = URL(string: "https://github.com/tranvuongquocdat/SideScreen")!
     static let changelog = URL(string: "https://github.com/kowinhtike/KyiMal/blob/main/CHANGELOG.md")!
     static let reportProblem = URL(string: "https://github.com/kowinhtike/KyiMal/issues/new/choose")!
+    /// Opt-in donations. Hosted on Netlify and reachable from some networks
+    /// only with a VPN, so the app always offers "Copy link" beside it.
+    static let donate = URL(string: "https://donate-win.netlify.app/")!
 }

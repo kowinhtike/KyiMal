@@ -43,8 +43,21 @@ class PreferencesManager(
         get() = prefs.getFloat("modifier_row_y", -1f)
         set(value) = prefs.edit().putFloat("modifier_row_y", value).apply()
 
-    // And for the floating app-switcher buttons.
+    // Saved position of the full floating ANSI keyboard.
+    var physicalKeyboardX: Float
+        get() = prefs.getFloat("physical_keyboard_x", -1f)
+        set(value) = prefs.edit().putFloat("physical_keyboard_x", value).apply()
 
+    var physicalKeyboardY: Float
+        get() = prefs.getFloat("physical_keyboard_y", -1f)
+        set(value) = prefs.edit().putFloat("physical_keyboard_y", value).apply()
+
+    /** Proportional size of the custom Mac keyboard; 1f is the default. */
+    var macKeyboardScale: Float
+        get() = prefs.getFloat("mac_keyboard_scale", 1f)
+        set(value) = prefs.edit().putFloat("mac_keyboard_scale", value).apply()
+
+    // And for the floating app-switcher buttons.
 
     var settingsButtonX: Float
         get() = prefs.getFloat("settings_x", -1f)

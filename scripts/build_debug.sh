@@ -2,9 +2,10 @@
 # Continuous-development build for Kyi Mal (Mac).
 #
 # Unlike build_local.sh this produces a SEPARATE app with its own bundle id
-# (com.sidescreen.app.debug), so it can live next to the official build.
+# (com.kyimal.app.debug), so it can live next to the release build — and next to
+# upstream Side Screen, which still uses com.sidescreen.app.
 # It is ad-hoc signed with an explicit, stable designated requirement:
-#   designated => identifier "com.sidescreen.app.debug"
+#   designated => identifier "com.kyimal.app.debug"
 # macOS TCC (Screen Recording / Accessibility / Local Network) keys off that
 # requirement, so permissions granted once survive later binary changes.
 #
@@ -16,7 +17,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
-BUNDLE_ID="com.sidescreen.app.debug"
+BUNDLE_ID="com.kyimal.app.debug"
 
 echo "==> Checking Xcode tools"
 xcode-select -p >/dev/null || { echo "Run: xcode-select --install"; exit 1; }

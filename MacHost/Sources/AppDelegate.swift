@@ -1924,9 +1924,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Virtual key codes that move the insertion point or leave the field.
     private static let caretMovingKeyCodes: Set<UInt8> = [
-        36, 48, 53, 115, 119, 123, 124, 125, 126,
+        36, 48, 53, 115, 119, 123, 124, 125, 126
     ]
-
 
     /// Debug-only proof that the field really ends with what we meant to type.
     private func verifyInjectedKeyboardText(_ text: String) {
@@ -2230,13 +2229,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// One modifier bit, the virtual key code that produces it, and the
+    /// CGEventFlags bit it maps to. A named struct instead of a three-element
+    /// tuple so the mapping stays self-describing.
+    private struct ModifierKey {
+        let bit: UInt8
+        let code: CGKeyCode
+        let flag: CGEventFlags
+    }
+
     /// Modifier bits, in the order a real keyboard presses them, with their
     /// virtual key codes.
-    private static let modifierKeyCodes: [(bit: UInt8, code: CGKeyCode, flag: CGEventFlags)] = [
-        (0x01, 56, .maskShift),
-        (0x02, 59, .maskControl),
-        (0x04, 58, .maskAlternate),
-        (0x08, 55, .maskCommand),
+    private static let modifierKeyCodes: [ModifierKey] = [
+        ModifierKey(bit: 0x01, code: 56, flag: .maskShift),
+        ModifierKey(bit: 0x02, code: 59, flag: .maskControl),
+        ModifierKey(bit: 0x04, code: 58, flag: .maskAlternate),
+        ModifierKey(bit: 0x08, code: 55, flag: .maskCommand)
     ]
 
     private func postKeyEvent(
@@ -2250,7 +2258,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         event.flags = flags
         event.post(tap: .cghidEventTap)
     }
-
 
     /// Unicode string injection is what makes Burmese possible: key codes only
     /// describe the Mac's active layout, while these UTF-16 units go straight

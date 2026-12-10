@@ -3,7 +3,10 @@ name: Release
 on:
   push:
     tags:
+      # VERSION holds the real version, so the tag may be either bare
+      # (1.2.2-kyimal) or prefixed (v1.2.2-kyimal).
       - '[0-9]*'
+      - 'v[0-9]*'
   # Manual run: builds, signs and notarizes but does not create a GitHub Release.
   workflow_dispatch:
 
@@ -29,10 +32,15 @@ jobs:
           lipo -archs "$BIN_DIR/SideScreen"
           echo "binary=$BIN_DIR/SideScreen" >> $GITHUB_OUTPUT
 
+      # The SwiftPM executable product is still named `SideScreen` (renaming it
+      # would change the binary path in every script), but the bundle users see
+      # is KyiMal.app. The bundle identifier deliberately stays
+      # com.kyimal.app, its own identity: it installs alongside upstream Side
+      # Screen instead of sharing preferences and permission grants with it.
       - name: Create .app bundle
         run: |
           VERSION=${{ steps.version.outputs.version }}
-          APP_DIR="SideScreen.app"
+          APP_DIR="KyiMal.app"
           mkdir -p "$APP_DIR/Contents/MacOS"
           mkdir -p "$APP_DIR/Contents/Resources"
           cp "${{ steps.build.outputs.binary }}" "$APP_DIR/Contents/MacOS/"
@@ -45,6 +53,10 @@ jobs:
             cp MacHost/Resources/AppIcon.icns "$APP_DIR/Contents/Resources/"
           fi
 
+          # SUFeedURL points at this fork, never at upstream: an upstream feed
+          # would silently replace Kyi Mal with Side Screen. Automatic checks
+          # stay off unless SPARKLE_PRIVATE_KEY is configured below, so a build
+          # without an appcast.xml never shows an update error.
           cat > "$APP_DIR/Contents/Info.plist" << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -55,11 +67,11 @@ jobs:
               <key>CFBundleIconFile</key>
               <string>AppIcon</string>
               <key>CFBundleIdentifier</key>
-              <string>com.sidescreen.app</string>
+              <string>com.kyimal.app</string>
               <key>CFBundleName</key>
-              <string>Side Screen</string>
+              <string>Kyi Mal</string>
               <key>CFBundleDisplayName</key>
-              <string>Side Screen</string>
+              <string>Kyi Mal</string>
               <key>CFBundleVersion</key>
               <string>${VERSION}</string>
               <key>CFBundleShortVersionString</key>
@@ -71,19 +83,17 @@ jobs:
               <key>LSUIElement</key>
               <false/>
               <key>SUFeedURL</key>
-              <string>https://github.com/tranvuongquocdat/SideScreen/releases/latest/download/appcast.xml</string>
-              <key>SUPublicEDKey</key>
-              <string>7bJdS/tTNvOEUEobUTrH7IxJsg/FBZcmSHyzY4ZU97I=</string>
+              <string>https://github.com/kowinhtike/KyiMal/releases/latest/download/appcast.xml</string>
               <key>SUEnableAutomaticChecks</key>
-              <true/>
+              <false/>
               <key>NSHighResolutionCapable</key>
               <true/>
               <key>NSSupportsAutomaticGraphicsSwitching</key>
               <true/>
               <key>NSScreenCaptureUsageDescription</key>
-              <string>Side Screen needs screen recording access to capture your virtual display and stream it to your Android device.</string>
+              <string>Kyi Mal needs screen recording access to capture your virtual display and stream it to your Android device.</string>
               <key>NSLocalNetworkUsageDescription</key>
-              <string>Side Screen needs Local Network access so your Android tablet can connect to the Mac over WiFi for wireless mode. Without this, only USB-tethered connections work.</string>
+              <string>Kyi Mal needs Local Network access so your Android tablet can connect to the Mac over WiFi for wireless mode. Without this, only USB-tethered connections work.</string>
               <key>NSBonjourServices</key>
               <array>
                   <string>_sidescreen._tcp</string>
@@ -125,7 +135,7 @@ jobs:
         env:
           IDENTITY: ${{ steps.cert.outputs.identity }}
         run: |
-          scripts/sign_app.sh SideScreen.app "${IDENTITY:--}"
+          scripts/sign_app.sh KyiMal.app "${IDENTITY:--}"
 
       - name: Notarize app
         if: steps.cert.outputs.identity != ''
@@ -135,15 +145,15 @@ jobs:
           APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
         run: |
           echo "$API_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/AuthKey.p8"
-          APPSTORE_API_KEY_P8="$RUNNER_TEMP/AuthKey.p8" scripts/notarize.sh SideScreen.app
+          APPSTORE_API_KEY_P8="$RUNNER_TEMP/AuthKey.p8" scripts/notarize.sh KyiMal.app
 
       - name: Create DMG
         run: |
           VERSION=${{ steps.version.outputs.version }}
           mkdir -p dmg-content
-          cp -R SideScreen.app dmg-content/
+          cp -R KyiMal.app dmg-content/
           ln -s /Applications dmg-content/Applications
-          hdiutil create -volname "Side Screen" -srcfolder dmg-content -ov -format UDZO "SideScreen-${VERSION}-mac-universal.dmg"
+          hdiutil create -volname "Kyi Mal" -srcfolder dmg-content -ov -format UDZO "KyiMal-${VERSION}-mac-universal.dmg"
           rm -rf dmg-content
 
       - name: Sign and notarize DMG
@@ -154,7 +164,7 @@ jobs:
           APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
           APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
         run: |
-          DMG=$(ls SideScreen-*-mac-universal.dmg)
+          DMG=$(ls KyiMal-*-mac-universal.dmg)
           codesign --sign "$IDENTITY" --timestamp "$DMG"
           scripts/notarize.sh "$DMG"
           spctl -a -t open --context context:primary-signature -vv "$DMG"
@@ -163,17 +173,33 @@ jobs:
       # Sparkle feed: appcast.xml is attached to the GitHub Release and read via
       # releases/latest/download/appcast.xml (SUFeedURL). Signed with the EdDSA
       # key whose public half is SUPublicEDKey in Info.plist.
+      #
+      # Secrets can't be tested in a step-level `if:` (it invalidates the file),
+      # so probe for the key first and skip the whole feed when it is absent.
+      # A fork therefore publishes a working DMG with no auto-update, instead of
+      # failing the release job.
+      - name: Check auto-update secrets
+        id: autoupdate
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -n "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "enabled=true" >> $GITHUB_OUTPUT
+          else
+            echo "enabled=false" >> $GITHUB_OUTPUT
+            echo "No SPARKLE_PRIVATE_KEY secret — skipping the Sparkle appcast"
+          fi
+
       - name: Generate Sparkle appcast
-        if: steps.cert.outputs.identity != ''
+        if: steps.autoupdate.outputs.enabled == 'true'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          [ -n "$SPARKLE_PRIVATE_KEY" ] || { echo "::error::SPARKLE_PRIVATE_KEY secret missing"; exit 1; }
           printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
           mkdir -p appcast-in
-          cp "SideScreen-${VERSION}-mac-universal.dmg" appcast-in/
-          scripts/changelog_html.py "$VERSION" < CHANGELOG.md > "appcast-in/SideScreen-${VERSION}-mac-universal.html"
+          cp "KyiMal-${VERSION}-mac-universal.dmg" appcast-in/
+          scripts/changelog_html.py "$VERSION" < CHANGELOG.md > "appcast-in/KyiMal-${VERSION}-mac-universal.html"
           MacHost/.build/artifacts/sparkle/Sparkle/bin/generate_appcast \
             --ed-key-file "$RUNNER_TEMP/sparkle.key" \
             --embed-release-notes \
@@ -190,6 +216,7 @@ jobs:
           path: |
             *.dmg
             appcast.xml
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
@@ -233,8 +260,8 @@ jobs:
       - name: Rename artifacts
         run: |
           VERSION=${{ steps.version.outputs.version }}
-          cp AndroidClient/app/build/outputs/apk/release/app-release.apk "SideScreen-${VERSION}-android.apk"
-          cp AndroidClient/app/build/outputs/bundle/release/app-release.aab "SideScreen-${VERSION}-android.aab"
+          cp AndroidClient/app/build/outputs/apk/release/app-release.apk "KyiMal-${VERSION}-android.apk"
+          cp AndroidClient/app/build/outputs/bundle/release/app-release.aab "KyiMal-${VERSION}-android.aab"
 
       # The .aab is kept as a workflow artifact only (for uploading to Play Console);
       # it is not attached to the GitHub Release.
@@ -266,7 +293,7 @@ jobs:
         id: changelog
         run: |
           # Extract this version's section from CHANGELOG.md (heading to next ---).
-          # The section already contains Added/Fixed/Notes/Installation.
+          # The section already contains Added/Changed/Fixed/Notes/Installation.
           VERSION=$(cat VERSION)
           NOTES=$(awk -v ver="$VERSION" '
             $0 ~ "^## \\[" ver "\\]" {flag=1; next}
@@ -285,7 +312,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "Side Screen v${{ steps.version.outputs.version }}"
+          name: "Kyi Mal v${{ steps.version.outputs.version }}"
           body: |
             ## What's Changed
             ${{ steps.changelog.outputs.notes }}
@@ -293,14 +320,23 @@ jobs:
             ### Downloads
             | Platform | Get it |
             |----------|--------|
-            | macOS (Universal) | `SideScreen-${{ steps.version.outputs.version }}-mac-universal.dmg` below |
-            | Android | [Google Play](https://play.google.com/store/apps/details?id=com.sidescreen.app) |
-            | Android without Google Play (Huawei etc.) | `SideScreen-${{ steps.version.outputs.version }}-android.apk` below |
-          # The APK is attached only for devices without Google services (#97); everyone
-          # else installs from Google Play. The AAB stays a workflow artifact for Play Console.
+            | macOS (Universal, 13+) | `KyiMal-${{ steps.version.outputs.version }}-mac-universal.dmg` below |
+            | Android (8.0+) | `KyiMal-${{ steps.version.outputs.version }}-android.apk` below |
+
+            ### Install notes
+            - **macOS**: open the DMG, drag **Kyi Mal** to Applications, then grant
+              **Screen Recording** and **Accessibility**. If macOS says the app is
+              damaged, run `xattr -cr /Applications/KyiMal.app`.
+            - **Android**: allow installation from your browser or file manager.
+              Uninstall any previous Side Screen / Kyi Mal build first if the
+              signature differs.
+          # The APK is attached directly: this fork has no Play Store listing of
+          # its own, and pointing at upstream's would install Side Screen instead.
+          # The AAB stays a workflow artifact for a future Play Console upload.
           files: |
             artifacts/macos-dmg/*.dmg
             artifacts/macos-dmg/appcast.xml
             artifacts/android-apk/*.apk
           draft: false
           prerelease: false
+          fail_on_unmatched_files: false

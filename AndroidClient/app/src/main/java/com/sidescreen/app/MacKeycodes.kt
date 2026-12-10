@@ -16,6 +16,13 @@ object MacKeycodes {
 
     const val KEY_ESCAPE = 53
     const val KEY_TAB = 48
+    const val KEY_CAPS_LOCK = 57
+    const val KEY_RETURN = 36
+    const val KEY_SPACE = 49
+    const val KEY_BACKSPACE = 51
+    const val KEY_FORWARD_DELETE = 117
+    const val KEY_HOME = 115
+    const val KEY_END = 119
 
     // Arrows are caret movers on the Mac, so the host drops its text anchor
     // after one of these (see AppDelegate.caretMovingKeyCodes) and the next
@@ -45,13 +52,59 @@ object MacKeycodes {
             '5' to 23, '9' to 25, '7' to 26, '8' to 28, '0' to 29,
         )
 
+    // Unshifted ANSI punctuation. These matter for shortcuts such as ⌘,
+    // (System Settings) and ⌘; the Mac presses the physical key with the
+    // requested modifiers, so the character itself is never typed as text.
+    private val punctuationCodes =
+        mapOf(
+            ',' to 43, '.' to 47, '/' to 44, ';' to 41, '\'' to 39,
+            '[' to 33, ']' to 30, '\\' to 42, '-' to 27, '=' to 24, '`' to 10,
+            ' ' to KEY_SPACE,
+        )
+
     /**
-     * Key code for a character typed while a modifier is latched, or null when
-     * the character has no Mac key equivalent (Burmese, emoji, punctuation we
-     * do not map). A null result means "send it as text instead".
+     * The upper legend on an ANSI key is the same physical key as the lower
+     * legend; the on-screen keyboard decides whether to add the Shift bit.
+     * Mapping both legends is what makes ! @ # and ? real key presses instead
+     * of text, which is required on the lock screen and in password fields.
+     */
+    private val shiftedPunctuationCodes =
+        mapOf(
+            '~' to 10, '!' to 18, '@' to 19, '#' to 20, '$' to 21,
+            '%' to 23, '^' to 22, '&' to 26, '*' to 28, '(' to 25,
+            ')' to 29, '_' to 27, '+' to 24, '{' to 33, '}' to 30,
+            '|' to 42, ':' to 41, '"' to 39, '<' to 43, '>' to 47,
+            '?' to 44,
+        )
+
+    /**
+     * Physical key code for either legend on a Mac key, or null when the
+     * character has no Mac key equivalent (Burmese, emoji). A null result
+     * means "send it as text instead".
      */
     fun keyCodeFor(char: Char): Int? {
         val lower = char.lowercaseChar()
-        return letterCodes[lower] ?: digitCodes[lower]
+        return letterCodes[lower]
+            ?: digitCodes[lower]
+            ?: punctuationCodes[lower]
+            ?: shiftedPunctuationCodes[char]
     }
+
+    /** Named keys used by the full floating keyboard's XML tags. */
+    fun keyCodeForSpecial(name: String): Int? =
+        when (name) {
+            "escape" -> KEY_ESCAPE
+            "tab" -> KEY_TAB
+            "return" -> KEY_RETURN
+            "space" -> KEY_SPACE
+            "backspace" -> KEY_BACKSPACE
+            "delete" -> KEY_FORWARD_DELETE
+            "home" -> KEY_HOME
+            "end" -> KEY_END
+            "left" -> KEY_LEFT
+            "right" -> KEY_RIGHT
+            "up" -> KEY_UP
+            "down" -> KEY_DOWN
+            else -> null
+        }
 }

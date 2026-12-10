@@ -37,7 +37,9 @@
             android:gravity="center"
             android:layout_marginBottom="20dp" />
 
-        <!-- Settings pages: the local tablet, and the Mac health/rescue page -->
+        <!-- Settings pages: the local tablet, the Mac health/rescue page, the
+             guide, and the opt-in donate page. Labels stay short and the text
+             size is 12sp so four tabs fit one row. -->
         <com.google.android.material.button.MaterialButtonToggleGroup
             android:id="@+id/macPageToggle"
             android:layout_width="match_parent"
@@ -52,9 +54,10 @@
                 android:layout_width="0dp"
                 android:layout_height="44dp"
                 android:layout_weight="1"
-                android:text="This device"
+                android:text="Device"
                 android:textColor="#FFFFFF"
-                android:textSize="13sp"
+                android:textSize="12sp"
+                android:maxLines="1"
                 app:cornerRadius="12dp"
                 app:strokeColor="#4CAF50" />
 
@@ -66,7 +69,34 @@
                 android:layout_weight="1"
                 android:text="Mac"
                 android:textColor="#FFFFFF"
-                android:textSize="13sp"
+                android:textSize="12sp"
+                android:maxLines="1"
+                app:cornerRadius="12dp"
+                app:strokeColor="#4CAF50" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/macTabGuide"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:text="Guide"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:maxLines="1"
+                app:cornerRadius="12dp"
+                app:strokeColor="#4CAF50" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/macTabSupport"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:text="Donate"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:maxLines="1"
                 app:cornerRadius="12dp"
                 app:strokeColor="#4CAF50" />
         </com.google.android.material.button.MaterialButtonToggleGroup>
@@ -602,6 +632,187 @@
                 android:layout_marginTop="10dp" />
 
             <include layout="@layout/mac_settings_editor" />
+        </LinearLayout>
+
+        <!-- Guide: what the app is for and the shortest path through it -->
+        <LinearLayout
+            android:id="@+id/guideContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="What Kyi Mal is for"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Turn your tablet into a screen you can hold"
+                android:textColor="#4CAF50"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="14dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="This tablet becomes a real second display for your Mac over USB or Wi-Fi — extend the desktop, mirror it, or let the tablet be the Mac's only screen when the built-in display is broken, detached or gone. Touch and Mac system sound come with it, and your tablet keyboard types into whatever field has focus on the Mac."
+                android:textColor="#CCCCCC"
+                android:textSize="13sp"
+                android:lineSpacingExtra="4dp"
+                android:background="@drawable/settings_item_bg"
+                android:padding="16dp"
+                android:layout_marginBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="First connect"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:layout_marginTop="18dp"
+                android:layout_marginBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="1. Install Kyi Mal on the Mac — download the DMG from GitHub and grant Screen Recording once.\n2. USB — plug the tablet into the Mac, allow USB debugging, then tap Connect.\n3. Wi-Fi — scan the QR code shown on the Mac. Both devices must be on the same network."
+                android:textColor="#CCCCCC"
+                android:textSize="13sp"
+                android:lineSpacingExtra="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="On the tablet"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:layout_marginTop="18dp"
+                android:layout_marginBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• Tap and drag to control the Mac's pointer.\n• The keyboard button opens your tablet's keyboard — Burmese, emoji and autocorrect work.\n• ⌘ opens modifier keys and shortcuts; ⌨ opens a full Mac keyboard for secure fields.\n• Long-press and drag the button to move it anywhere on screen."
+                android:textColor="#CCCCCC"
+                android:textSize="13sp"
+                android:lineSpacingExtra="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Settings tabs"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:layout_marginTop="18dp"
+                android:layout_marginBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• Device — this tablet's switches: auto-reconnect, follow position, stats, opacity and button position.\n• Mac — the Mac's live health, one-command rescue, and a remote editor for resolution, refresh rate, sound and layout.\n• Guide — this page.\n• Donate — one opt-in link to thank the developer. Nothing is gated behind it."
+                android:textColor="#CCCCCC"
+                android:textSize="13sp"
+                android:lineSpacingExtra="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="If it will not connect"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:layout_marginTop="18dp"
+                android:layout_marginBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="• Mac app not running — tap Wait for Mac server, or launch Kyi Mal on the Mac.\n• USB not found — allow USB debugging on the tablet; the Mac needs adb installed.\n• Connects then drops — the Mac is not ready yet; the app retries every 3 seconds."
+                android:textColor="#CCCCCC"
+                android:textSize="13sp"
+                android:lineSpacingExtra="6dp" />
+        </LinearLayout>
+
+        <!-- Donate to the developer: one opt-in link. Nothing is gated behind
+             it and it is never shown unprompted. -->
+        <LinearLayout
+            android:id="@+id/supportContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Support Kyi Mal"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Free and open source — always"
+                android:textColor="#4CAF50"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginBottom="14dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Kyi Mal is written by one person and stays free for everyone. If it earned a place on your desk, a small tip pays for the coffee and the late-night releases. Nothing in the app is locked behind it — every feature is already yours."
+                android:textColor="#CCCCCC"
+                android:textSize="13sp"
+                android:lineSpacingExtra="4dp"
+                android:background="@drawable/settings_item_bg"
+                android:padding="16dp"
+                android:layout_marginBottom="18dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/supportDonateButton"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:text="Open donation page"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                app:cornerRadius="16dp"
+                app:backgroundTint="#4CAF50" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/supportCopyButton"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="Copy link"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:layout_marginTop="10dp"
+                app:cornerRadius="14dp"
+                app:strokeColor="#4CAF50"
+                app:backgroundTint="#1A4CAF50" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Note: the donation page is hosted on Netlify and may not open from some networks — including inside Myanmar — unless a VPN is on. If it will not load, copy the link and open it with your VPN."
+                android:textColor="#888888"
+                android:textSize="12sp"
+                android:lineSpacingExtra="3dp"
+                android:layout_marginTop="14dp" />
         </LinearLayout>
 
     </LinearLayout>

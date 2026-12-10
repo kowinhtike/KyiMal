@@ -48,6 +48,16 @@ class KeyboardInputBridge(
         onModifierStateChanged?.invoke(modifiers)
     }
 
+    /** Press or release one modifier without disturbing the others. */
+    fun setModifier(
+        bit: Int,
+        enabled: Boolean,
+    ) {
+        val alreadyOn = modifiers and bit != 0
+        if (enabled == alreadyOn) return
+        toggleModifier(bit)
+    }
+
     /**
      * One-tap shortcut such as ⌘C. Any latched modifier is consumed first, so
      * latching ⌥ and then tapping the copy button sends ⌥⌘C rather than ⌘C.
@@ -61,6 +71,21 @@ class KeyboardInputBridge(
         DiagLog.log("KEY", "shortcut code=$keyCode mods=$combined")
         sendKey(keyCode, combined)
         clearModifiers()
+    }
+
+    /**
+     * Send one key with an exact modifier set from the full Mac keyboard.
+     * Modifiers are held by their own fingers, so they must survive this key:
+     * clearing them here would drop Shift/Command after the first key of a
+     * held chord. The matching key-up releases the modifier.
+     */
+    fun sendKeyWithModifiers(
+        keyCode: Int,
+        finalModifiers: Int,
+    ) {
+        if (!isTyping) return
+        DiagLog.log("KEY", "virtual key code=$keyCode mods=$finalModifiers")
+        sendKey(keyCode, finalModifiers)
     }
 
     init {
@@ -97,6 +122,18 @@ class KeyboardInputBridge(
                             return
                         }
                         clearModifiers()
+                    }
+
+                    // A plain ASCII keystroke goes out as a physical key press,
+                    // not as text. That works even where the Mac exposes no
+                    // Accessibility text value (lock screen, password fields).
+                    // Burmese/emoji/autocorrect are never single mapped chars.
+                    val asciiKey = KeyboardTextDiff.appendedAsciiKeyCode(lastText, after)
+                    if (asciiKey != null) {
+                        DiagLog.log("KEY", "ascii key code=$asciiKey")
+                        sendKey(asciiKey, 0)
+                        dropShadowCharacter()
+                        return
                     }
 
                     val (deleteCount, insert) = KeyboardTextDiff.replaceOperation(lastText, after)
@@ -139,7 +176,11 @@ class KeyboardInputBridge(
         }
     }
 
-    fun start() {
+    /**
+     * @param showIme false for the floating-keyboard modes: typing is active
+     * but the tablet's own keyboard must stay closed.
+     */
+    fun start(showIme: Boolean = true) {
         if (isTyping) return
         isTyping = true
         clearField()
@@ -147,6 +188,7 @@ class KeyboardInputBridge(
         // Tell the Mac to forget the previous session's anchor so the first
         // keystroke appends instead of replacing what was typed last time.
         sendText(0, "")
+        if (!showIme) return
         field.requestFocus()
         field.post {
             if (isTyping) imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
@@ -185,5 +227,4 @@ class KeyboardInputBridge(
         lastText = ""
         suppressChanges = false
     }
-
 }

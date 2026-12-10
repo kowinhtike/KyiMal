@@ -23,7 +23,7 @@ struct ProfileSettings: Equatable {
     var positionY: Int?
     /// All online displays' origins, keyed by stable CG display UUID. Older
     /// profiles without it fall back to positionX/Y plus hot-plug order.
-    var arrangement: DisplayArrangement? = nil
+    var arrangement: DisplayArrangement?
 
     /// Arrangement intent, kept per tablet. Defaults keep old call sites and
     /// profiles written before these fields existed working unchanged.

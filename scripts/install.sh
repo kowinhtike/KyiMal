@@ -58,7 +58,7 @@ cat > "$APP_DIR/Info.plist" << 'PLIST'
     <key>CFBundleDisplayName</key>
     <string>Kyi Mal</string>
     <key>CFBundleIdentifier</key>
-    <string>com.sidescreen.app</string>
+    <string>com.kyimal.app</string>
     <key>CFBundleVersion</key>
     <string>1.0</string>
     <key>CFBundleShortVersionString</key>

@@ -54,6 +54,13 @@ dist/
 # Docs (local design docs)
 docs/
 
+# Local working notes — kept on disk, never published
+LOCAL_BUILD_GUIDE.md
+LAYOUT_FIX_REPORT.md
+UX_IMPROVEMENTS.md
+PROJECT_STATUS_HANDOFF.md
+AGENT_HANDOFF.md
+
 # Temporary
 tmp/
 temp/

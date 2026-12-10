@@ -1,11 +1,15 @@
 package com.sidescreen.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.switchmaterial.SwitchMaterial
@@ -21,10 +25,15 @@ class MacTabController(
     private val onRescueRequested: () -> Unit,
     private val onSettingsRequested: (MacStatusWire.MacSettings) -> Unit,
     private val onWakeRequested: (MacStatusWire.WakeTarget?) -> Unit,
+    private val onSupportRequested: () -> Unit,
 ) {
     private val pageToggle: MaterialButtonToggleGroup = view.findViewById(R.id.macPageToggle)
     private val thisDeviceContent: View = view.findViewById(R.id.thisDeviceContent)
     private val macContent: View = view.findViewById(R.id.macContent)
+    private val guideContent: View = view.findViewById(R.id.guideContent)
+    private val supportContent: View = view.findViewById(R.id.supportContent)
+    private val supportDonateButton: MaterialButton = view.findViewById(R.id.supportDonateButton)
+    private val supportCopyButton: MaterialButton = view.findViewById(R.id.supportCopyButton)
     private val summary: TextView = view.findViewById(R.id.macStatusSummary)
     private val details: TextView = view.findViewById(R.id.macStatusDetails)
     private val refreshButton: MaterialButton = view.findViewById(R.id.macRefreshButton)
@@ -81,6 +90,7 @@ class MacTabController(
     private var userEdited = false
     private var awaitingAck = false
     private val boundSpinnerPositions = mutableMapOf<Spinner, Int>()
+
     /** Last Extend choice, kept while Mirror is selected just like on the Mac. */
     private var displayModeTabletAsMain = false
 
@@ -102,10 +112,17 @@ class MacTabController(
         pageToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             val macPage = checkedId == R.id.macTabMac
-            thisDeviceContent.visibility = if (macPage) View.GONE else View.VISIBLE
+            val guidePage = checkedId == R.id.macTabGuide
+            val supportPage = checkedId == R.id.macTabSupport
+            val devicePage = !macPage && !guidePage && !supportPage
+            thisDeviceContent.visibility = if (devicePage) View.VISIBLE else View.GONE
             macContent.visibility = if (macPage) View.VISIBLE else View.GONE
+            guideContent.visibility = if (guidePage) View.VISIBLE else View.GONE
+            supportContent.visibility = if (supportPage) View.VISIBLE else View.GONE
             if (macPage) render()
         }
+        supportDonateButton.setOnClickListener { onSupportRequested() }
+        supportCopyButton.setOnClickListener { copySupportLink() }
         refreshButton.setOnClickListener { render() }
         wakeButton.setOnClickListener { onWakeRequested(snapshot?.wake) }
         rescueButton.setOnClickListener { onRescueRequested() }
@@ -124,28 +141,36 @@ class MacTabController(
             connectionSpinner,
             displayModeSpinner,
         ).forEach { spinner ->
-            spinner.setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(
-                    parent: android.widget.AdapterView<*>?,
-                    itemView: View?,
-                    position: Int,
-                    id: Long,
-                ) {
-                    if (isBinding || boundSpinnerPositions[spinner] == position) return
-                    userEdited = true
-                    settingsStatus.text = "Unsaved changes on this tablet."
-                    if (spinner === displayModeSpinner && position < 2) {
-                        displayModeTabletAsMain = position == 1
+            spinner.setOnItemSelectedListener(
+                object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(
+                        parent: android.widget.AdapterView<*>?,
+                        itemView: View?,
+                        position: Int,
+                        id: Long,
+                    ) {
+                        if (isBinding || boundSpinnerPositions[spinner] == position) return
+                        userEdited = true
+                        settingsStatus.text = "Unsaved changes on this tablet."
+                        if (spinner === displayModeSpinner && position < 2) {
+                            displayModeTabletAsMain = position == 1
+                        }
+                        if (spinner === presetSpinner) applyPresetDefaults(position)
                     }
-                    if (spinner === presetSpinner) applyPresetDefaults(position)
-                }
 
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            })
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                },
+            )
         }
         listOf(
-            autoStartSwitch, dynamicSwitch, touchSwitch,
-            hiDpiSwitch, gamingSwitch, flipHSwitch, flipVSwitch, rememberSwitch,
+            autoStartSwitch,
+            dynamicSwitch,
+            touchSwitch,
+            hiDpiSwitch,
+            gamingSwitch,
+            flipHSwitch,
+            flipVSwitch,
+            rememberSwitch,
         ).forEach { switch ->
             switch.setOnCheckedChangeListener { _, _ ->
                 if (isBinding) return@setOnCheckedChangeListener
@@ -205,17 +230,28 @@ class MacTabController(
                         "${String.format("%.0f", value.bitrateMbps)} Mbps"
             }
 
+        val tabletState = if (value.clientConnected) "connected" else "not connected"
+        val tabletName = value.clientName?.let { " ($it)" } ?: ""
         val lines =
             listOf(
                 "App: Kyi Mal running · launch at login ${yesNo(value.launchAtLogin)}",
-                "Permissions: screen recording ${ready(value.screenRecording)} · accessibility ${ready(value.accessibility)}",
-                "Server: ${if (value.serverRunning) "running" else "stopped"} · listening ${yesNo(value.listening)} · ${value.mode} port ${value.port}",
-                "USB bridge: adb ${ready(value.adbInstalled)} · device ${ready(value.usbDeviceConnected)} · reverse ${ready(value.adbReverseConfigured)}",
-                "Tablet: ${if (value.clientConnected) "connected" else "not connected"}${value.clientName?.let { " ($it)" } ?: ""} · status ${yesNo(value.statusCapable)} · audio ${yesNo(value.audioCapable)}",
-                "Display: ${value.width}x${value.height} @ ${value.rotation}° · follows tablet ${yesNo(value.dynamicOrientation)} · ${value.preset}",
+                "Permissions: screen recording ${ready(value.screenRecording)}" +
+                    " · accessibility ${ready(value.accessibility)}",
+                "Server: ${if (value.serverRunning) "running" else "stopped"}" +
+                    " · listening ${yesNo(value.listening)} · ${value.mode} port ${value.port}",
+                "USB bridge: adb ${ready(value.adbInstalled)}" +
+                    " · device ${ready(value.usbDeviceConnected)}" +
+                    " · reverse ${ready(value.adbReverseConfigured)}",
+                "Tablet: $tabletState$tabletName · status ${yesNo(value.statusCapable)}" +
+                    " · audio ${yesNo(value.audioCapable)}",
+                "Display: ${value.width}x${value.height} @ ${value.rotation}°" +
+                    " · follows tablet ${yesNo(value.dynamicOrientation)} · ${value.preset}",
                 "Layout: tablet as main ${yesNo(value.tabletAsMain)}",
-                "Pipeline: ${value.captureMethod} · ${String.format("%.1f", value.fps)} fps · ${String.format("%.0f", value.bitrateMbps)} Mbps · dropped ${value.droppedFrames}",
-                "Audio: ${value.audioMode} · capture ${if (value.capturing) "on" else "off"} · Mac speakers ${if (value.outputMuted) "muted" else "audible"}",
+                "Pipeline: ${value.captureMethod} · ${String.format("%.1f", value.fps)} fps" +
+                    " · ${String.format("%.0f", value.bitrateMbps)} Mbps" +
+                    " · dropped ${value.droppedFrames}",
+                "Audio: ${value.audioMode} · capture ${if (value.capturing) "on" else "off"}" +
+                    " · Mac speakers ${if (value.outputMuted) "muted" else "audible"}",
             ).toMutableList()
         if (!value.lastError.isNullOrEmpty()) lines += "Last error: ${value.lastError}"
         if (value.updatedAt.isNotEmpty()) lines += "Updated: ${value.updatedAt}"
@@ -236,8 +272,16 @@ class MacTabController(
             bindSelect(connectionSpinner, 0)
             displayModeTabletAsMain = false
             bindSelect(displayModeSpinner, 0)
-            listOf(autoStartSwitch, dynamicSwitch, touchSwitch,
-                hiDpiSwitch, gamingSwitch, flipHSwitch, flipVSwitch, rememberSwitch)
+            listOf(
+                autoStartSwitch,
+                dynamicSwitch,
+                touchSwitch,
+                hiDpiSwitch,
+                gamingSwitch,
+                flipHSwitch,
+                flipVSwitch,
+                rememberSwitch,
+            )
                 .forEach { it.isChecked = false }
             finishBinding("Waiting for Mac settings…")
             return
@@ -256,7 +300,13 @@ class MacTabController(
         displayModeTabletAsMain = settings.tabletAsMain
         bindSelect(
             displayModeSpinner,
-            if (settings.mirrorMode) 2 else if (settings.tabletAsMain) 1 else 0,
+            if (settings.mirrorMode) {
+                2
+            } else if (settings.tabletAsMain) {
+                1
+            } else {
+                0
+            },
         )
 
         autoStartSwitch.isChecked = settings.autoStart
@@ -271,7 +321,10 @@ class MacTabController(
         finishBinding("Values follow the Mac until you edit them.")
     }
 
-    private fun bindSelect(spinner: Spinner, position: Int) {
+    private fun bindSelect(
+        spinner: Spinner,
+        position: Int,
+    ) {
         spinner.setSelection(position)
         boundSpinnerPositions[spinner] = position
     }
@@ -368,12 +421,20 @@ class MacTabController(
      */
     private fun lightSpinnerAdapter(items: List<String>) =
         object : ArrayAdapter<String>(view.context, android.R.layout.simple_spinner_item, items) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+            override fun getView(
+                position: Int,
+                convertView: View?,
+                parent: ViewGroup,
+            ): View =
                 super.getView(position, convertView, parent).apply {
                     (this as? TextView)?.setTextColor(Color.WHITE)
                 }
 
-            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+            override fun getDropDownView(
+                position: Int,
+                convertView: View?,
+                parent: ViewGroup,
+            ): View =
                 super.getDropDownView(position, convertView, parent).apply {
                     // Platform dropdown rows have a light background; white
                     // text alone would disappear. Keep the popup dark too.
@@ -388,13 +449,34 @@ class MacTabController(
 
     private fun simpleAdapter(items: Array<String>) = lightSpinnerAdapter(items.toList())
 
-    private fun indexOf(values: Array<String>, value: String, fallback: Int) =
-        values.indexOf(value).takeIf { it >= 0 } ?: fallback
+    private fun indexOf(
+        values: Array<String>,
+        value: String,
+        fallback: Int,
+    ) = values.indexOf(value).takeIf { it >= 0 } ?: fallback
 
-    private fun indexOf(values: Array<Int>, value: Int, fallback: Int) =
-        values.indexOf(value).takeIf { it >= 0 } ?: fallback
+    private fun indexOf(
+        values: Array<Int>,
+        value: Int,
+        fallback: Int,
+    ) = values.indexOf(value).takeIf { it >= 0 } ?: fallback
 
     private fun yesNo(value: Boolean) = if (value) "yes" else "no"
 
     private fun ready(value: Boolean) = if (value) "ready" else "missing"
+
+    /**
+     * The page may not load from some networks without a VPN, so the link is
+     * always copyable — the user can paste it into whichever browser works.
+     */
+    private fun copySupportLink() {
+        val clipboard = view.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Kyi Mal support", SUPPORT_URL))
+        Toast.makeText(view.context, "Link copied", Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        /** Opt-in donations. Also opened from the Mac's Donate page. */
+        const val SUPPORT_URL = "https://donate-win.netlify.app/"
+    }
 }

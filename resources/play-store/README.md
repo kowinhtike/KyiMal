@@ -106,7 +106,7 @@ Tip: recruit testers through a pinned GitHub issue/Discussion ("Help test Kyi Ma
 
 ## 6. Android developer verification (sideloading, separate from Play)
 
-The "Android developer verification" page in Play Console (Package names tab) registers packages for distribution *outside* Play. From 2026 (some countries) / 2027 (global) certified devices will refuse to install unregistered apps. Register `com.sidescreen.app` there together with the signing certificate so the APK on GitHub Releases keeps installing. Use the same upload key for the GitHub APK so the fingerprint matches:
+The "Android developer verification" page in Play Console (Package names tab) registers packages for distribution *outside* Play. From 2026 (some countries) / 2027 (global) certified devices will refuse to install unregistered apps. Register `com.kyimal.app` there together with the signing certificate so the APK on GitHub Releases keeps installing (Kyi Mal uses its own package name and installs alongside upstream `com.sidescreen.app`). Use the same upload key for the GitHub APK so the fingerprint matches:
 
 ```bash
 keytool -list -v -keystore ~/sidescreen-upload.jks -alias sidescreen-upload | grep SHA256

@@ -19,6 +19,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -28,6 +30,10 @@ import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.ListView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -62,8 +68,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: PreferencesManager
     private var videoDecoder: VideoDecoder? = null
     private var streamClient: StreamClient? = null
+
     /** Settings dialog's Mac page; recreated whenever the dialog opens. */
     private var macTabController: MacTabController? = null
+
     /** Created only when the Mac actually sends audio; stopped on disconnect. */
     private var audioPlayer: AudioPlayer? = null
 
@@ -83,8 +91,10 @@ class MainActivity : AppCompatActivity() {
     private var displayRotation = 0 // 0, 90, 180, 270 degrees
     private var displayFlipHorizontal = false
     private var displayFlipVertical = false
+
     /** True when the Mac asked this tablet to follow its sensor (displayConfig flag bit 4). */
     private var hostDynamicOrientation = false
+
     /** Debounces configuration changes so a turn produces one restart, not a burst. */
     private var orientationReportJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -101,14 +111,21 @@ class MainActivity : AppCompatActivity() {
     /** Tablet IME → focused Mac text field bridge. */
     private lateinit var keyboardBridge: KeyboardInputBridge
 
+    /** Only one keyboard surface is active at a time. */
+    private enum class InputMode { DEVICE, MODIFIER, VIRTUAL }
+
+    private var inputMode: InputMode? = null
+
     // Checklist status handler
     private val checklistHandler = Handler(Looper.getMainLooper())
     private var checklistRunnable: Runnable? = null
     private var isConnected = false // Track connection state to prevent checklist conflicts
     private var autoConnectJob: Job? = null
     private var autoConnectInProgress = false
+
     /** Throttle the retry toast: a toast every 3 s would be worse than the flicker. */
     private var lastAutoFailureToastMs = 0L
+
     /** Let the Super connect result stay visible instead of being buried by retry toasts. */
     private var suppressAutoFailureToastUntilMs = 0L
 
@@ -583,7 +600,10 @@ class MainActivity : AppCompatActivity() {
      * space is the black window background. Both views are set because the
      * TextureView replaces the SurfaceView while a flip is active.
      */
-    private fun setVideoAspect(width: Int, height: Int) {
+    private fun setVideoAspect(
+        width: Int,
+        height: Int,
+    ) {
         if (width <= 0 || height <= 0) return
         val ratio = "$width:$height"
         for (view in listOf(binding.surfaceView, binding.textureView)) {
@@ -786,10 +806,11 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val result = WakeHelperClient.wake(target.port, target.token)
             runOnUiThread {
-                val message = result.fold(
-                    onSuccess = { "Wake sent — waiting for the Mac" },
-                    onFailure = { "Wake failed: ${it.message ?: "helper not reachable"}" },
-                )
+                val message =
+                    result.fold(
+                        onSuccess = { "Wake sent — waiting for the Mac" },
+                        onFailure = { "Wake failed: ${it.message ?: "helper not reachable"}" },
+                    )
                 android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
             }
         }
@@ -901,6 +922,15 @@ class MainActivity : AppCompatActivity() {
                 onRescueRequested = { sendHeadlessRescueCommand() },
                 onSettingsRequested = { settings -> sendMacSettingsCommand(settings) },
                 onWakeRequested = { target -> superConnect(target) },
+                onSupportRequested = {
+                    try {
+                        startActivity(
+                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse(MacTabController.SUPPORT_URL)),
+                        )
+                    } catch (_: Exception) {
+                        showError("Open ${MacTabController.SUPPORT_URL} in a browser to support Kyi Mal.")
+                    }
+                },
             )
         macTabController = macTab
         dialog.setOnDismissListener {
@@ -1131,9 +1161,7 @@ class MainActivity : AppCompatActivity() {
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     if (::keyboardBridge.isInitialized && keyboardBridge.isTyping) {
-                        keyboardBridge.stop()
-                        updateKeyboardButtonState()
-                        updateStatus("Connected - Streaming active")
+                        stopInput()
                         return
                     }
                     if (isStreamingUi && prefs.hideSettingsButton &&
@@ -1480,28 +1508,21 @@ class MainActivity : AppCompatActivity() {
                 sendText = { deleteBefore, text -> streamClient?.sendKeyboardText(deleteBefore, text) },
                 sendKey = { code, modifiers -> streamClient?.sendKeyboardKey(code, modifiers) },
             )
-        keyboardBridge.onModifierStateChanged = { modifiers -> updateModifierRowState(modifiers) }
-
-        binding.keyboardButton.onTap = {
-            if (keyboardBridge.isTyping) {
-                keyboardBridge.stop()
-                updateStatus("Connected - Streaming active")
-            } else {
-                keyboardBridge.start()
-                updateStatus("Typing to Mac — tap the keyboard icon again to stop")
-            }
-            updateKeyboardButtonState()
+        keyboardBridge.onModifierStateChanged = { modifiers ->
+            updateModifierRowState(modifiers)
+            binding.macKeyboardView.setModifiers(modifiers)
         }
+
+        // All three chips are visible from the moment the tablet connects.
+        // Tapping the one you want selects that keyboard exclusively; the
+        // tablet's own IME is opened only for DEVICE mode.
+        binding.keyboardButton.onTap = { selectInputMode(InputMode.DEVICE) }
         binding.keyboardButton.onDrop = { x, y ->
             prefs.keyboardButtonX = x
             prefs.keyboardButtonY = y
         }
-
-        // The modifier keys are hidden until asked for: the ⌘ chip beside the
-        // keyboard icon opens and closes the row, so the stream stays clear.
-        binding.modifierToggle.setOnClickListener {
-            setModifierRowVisible(!isModifierRowVisible())
-        }
+        binding.modifierToggle.setOnClickListener { selectInputMode(InputMode.MODIFIER) }
+        binding.physicalKeyboardShortcut.setOnClickListener { selectInputMode(InputMode.VIRTUAL) }
         binding.modifierRow.onDrop = { x, y ->
             prefs.modifierRowX = x
             prefs.modifierRowY = y
@@ -1555,27 +1576,155 @@ class MainActivity : AppCompatActivity() {
         binding.shortcutSwitchApp.setOnClickListener {
             keyboardBridge.sendShortcut(MacKeycodes.KEY_TAB, MacKeycodes.MODIFIER_COMMAND)
         }
+        // Keys that never appear in the shadow text field still need a visible
+        // home on the tablet. They go through the same type-28 wire message.
+        binding.keyReturn.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_RETURN)
+        }
+        binding.keySpace.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_SPACE)
+        }
+        binding.keyBackspace.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_BACKSPACE)
+        }
+        binding.keyForwardDelete.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_FORWARD_DELETE)
+        }
+        binding.keyHome.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_HOME)
+        }
+        binding.keyEnd.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_END)
+        }
+        binding.commandPaletteButton.setOnClickListener { showCommandPalette() }
+        binding.physicalKeyboardToggle.setOnClickListener { selectInputMode(InputMode.VIRTUAL) }
+        binding.physicalKeyboard.onDrop = { x, y ->
+            prefs.physicalKeyboardX = x
+            prefs.physicalKeyboardY = y
+        }
+
+        // The Mac keyboard is now one custom view: key positions come from
+        // MacKeyboardLayout, so no XML tags or per-key listeners are needed.
+        binding.macKeyboardView.setScale(prefs.macKeyboardScale)
+        binding.macKeyboardView.onKey = { code, modifiers ->
+            keyboardBridge.sendKeyWithModifiers(code, modifiers)
+        }
+        binding.macKeyboardView.onModifierSet = { bit, enabled -> keyboardBridge.setModifier(bit, enabled) }
+        binding.macKeyboardView.onHide = { stopInput() }
+        binding.macKeyboardView.onCapsLockToggled = { enabled ->
+            streamClient?.sendCapsLockState(enabled)
+        }
+        binding.macKeyboardView.onCardDragFinished = { x, y ->
+            prefs.physicalKeyboardX = x
+            prefs.physicalKeyboardY = y
+        }
+        binding.macKeyboardView.onScaleChanged = { scale ->
+            prefs.macKeyboardScale = scale
+            // The card is wrap_content; after the view remeasures, keep its
+            // top-left inside the screen and save the clamped position.
+            binding.physicalKeyboard.post { restorePhysicalKeyboardPosition() }
+        }
 
         updateKeyboardButtonState()
         updateModifierRowState(0)
     }
 
+    private fun isPhysicalKeyboardVisible(): Boolean = binding.physicalKeyboard.visibility == View.VISIBLE
+
+    private fun setPhysicalKeyboardVisible(visible: Boolean) {
+        val show = visible && inputMode == InputMode.VIRTUAL
+        binding.physicalKeyboard.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) restorePhysicalKeyboardPosition()
+        updateModeHighlights()
+    }
+
+    private fun restorePhysicalKeyboardPosition() {
+        restoreOverlayPosition(binding.physicalKeyboard, prefs.physicalKeyboardX, prefs.physicalKeyboardY)
+    }
+
+    /**
+     * Searchable Mac commands. Every row is a real type-28 key press with
+     * modifier bits, never a new protocol message, so Spotlight / Settings /
+     * window management work in any app that accepts those shortcuts.
+     */
+    private fun showCommandPalette() {
+        if (!keyboardBridge.isTyping) return
+        val view = layoutInflater.inflate(R.layout.dialog_command_palette, null)
+        val search = view.findViewById<EditText>(R.id.commandSearch)
+        val list = view.findViewById<ListView>(R.id.commandList)
+        var visible = MacCommandPalette.actions
+        val adapter =
+            ArrayAdapter(
+                this,
+                android.R.layout.simple_list_item_1,
+                visible.map { "${it.label}   ${it.hint}" },
+            )
+        list.adapter = adapter
+        search.addTextChangedListener(
+            object : TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?,
+                    start: Int,
+                    count: Int,
+                    after: Int,
+                ) = Unit
+
+                override fun onTextChanged(
+                    s: CharSequence?,
+                    start: Int,
+                    before: Int,
+                    count: Int,
+                ) {
+                    visible = MacCommandPalette.search(s?.toString().orEmpty())
+                    adapter.clear()
+                    adapter.addAll(visible.map { "${it.label}   ${it.hint}" })
+                    adapter.notifyDataSetChanged()
+                }
+
+                override fun afterTextChanged(s: Editable?) = Unit
+            },
+        )
+
+        val dialog =
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Mac commands")
+                .setView(view)
+                .setNegativeButton("Close", null)
+                .create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val action = visible.getOrNull(position) ?: return@setOnItemClickListener
+            keyboardBridge.sendShortcut(action.keyCode, action.modifiers)
+            dialog.dismiss()
+        }
+        dialog.setOnDismissListener {
+            // The search field stole focus from the hidden typing field. Give
+            // it back so the tablet keyboard keeps typing into the Mac.
+            if (inputMode == InputMode.DEVICE) {
+                // The dialog window is still tearing down during onDismiss;
+                // asking for focus immediately loses to its search field.
+                binding.keyboardInput.postDelayed({
+                    if (inputMode == InputMode.DEVICE) showDeviceIme()
+                }, 200)
+            }
+        }
+        dialog.show()
+        search.post {
+            search.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
     private fun isModifierRowVisible(): Boolean = binding.modifierRow.visibility == View.VISIBLE
 
     private fun setModifierRowVisible(visible: Boolean) {
-        if (!keyboardBridge.isTyping) {
-            binding.modifierRow.visibility = View.GONE
-            highlightModifier(binding.modifierToggle, false)
-            return
-        }
-        highlightModifier(binding.modifierToggle, visible)
-        if (visible) {
-            binding.modifierRow.visibility = View.VISIBLE
+        val show = visible && inputMode == InputMode.MODIFIER
+        binding.modifierRow.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
             restoreModifierRowPosition()
             updateModifierRowState(keyboardBridge.modifiers)
-        } else {
-            binding.modifierRow.visibility = View.GONE
         }
+        updateModeHighlights()
     }
 
     /** Highlight whichever modifiers are currently latched. */
@@ -1593,11 +1742,83 @@ class MainActivity : AppCompatActivity() {
         view.setBackgroundResource(if (latched) R.drawable.bg_key_chip_on else R.drawable.bg_key_chip)
     }
 
+    /** Select one keyboard surface; tapping the active one turns input off. */
+    private fun selectInputMode(mode: InputMode) {
+        if (inputMode == mode) {
+            stopInput()
+            return
+        }
+        inputMode = mode
+        when (mode) {
+            InputMode.DEVICE -> {
+                keyboardBridge.start(showIme = true)
+                showDeviceIme()
+                setModifierRowVisible(false)
+                setPhysicalKeyboardVisible(false)
+                updateStatus("Typing to Mac — tap the keyboard icon again to stop")
+            }
+            InputMode.MODIFIER -> {
+                keyboardBridge.start(showIme = false)
+                hideDeviceIme()
+                setPhysicalKeyboardVisible(false)
+                setModifierRowVisible(true)
+                updateStatus("Modifier keyboard — tap the ⌘ chip again to stop")
+            }
+            InputMode.VIRTUAL -> {
+                keyboardBridge.start(showIme = false)
+                hideDeviceIme()
+                binding.macKeyboardView.reset()
+                setModifierRowVisible(false)
+                setPhysicalKeyboardVisible(true)
+                updateStatus("Mac keyboard — tap the ⌨ chip again to stop")
+            }
+        }
+        updateKeyboardButtonState()
+    }
+
+    private fun stopInput() {
+        inputMode = null
+        keyboardBridge.stop()
+        binding.macKeyboardView.reset()
+        binding.modifierRow.visibility = View.GONE
+        binding.physicalKeyboard.visibility = View.GONE
+        updateKeyboardButtonState()
+        updateStatus("Connected - Streaming active")
+    }
+
+    private fun showDeviceIme() {
+        binding.keyboardInput.requestFocus()
+        binding.keyboardInput.post {
+            if (inputMode == InputMode.DEVICE) {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(binding.keyboardInput, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+    }
+
+    private fun hideDeviceIme() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(binding.keyboardInput.windowToken, 0)
+        binding.keyboardInput.clearFocus()
+    }
+
+    private fun updateModeHighlights() {
+        highlightModifier(binding.modifierToggle, inputMode == InputMode.MODIFIER)
+        highlightModifier(binding.physicalKeyboardShortcut, inputMode == InputMode.VIRTUAL)
+        highlightModifier(binding.physicalKeyboardToggle, inputMode == InputMode.VIRTUAL)
+        binding.keyboardButton.alpha = if (inputMode == null) prefs.overlayOpacity else 1f
+    }
+
     private fun updateKeyboardButtonState() {
-        val typing = keyboardBridge.isTyping
-        binding.keyboardButton.alpha = if (typing) 1f else prefs.overlayOpacity
-        binding.modifierToggle.visibility = if (typing) View.VISIBLE else View.GONE
-        if (!typing) binding.modifierRow.visibility = View.GONE
+        // Every mode is reachable from the start; no chip is hidden behind
+        // another one. The icons light up to show which keyboard is active.
+        binding.modifierToggle.visibility = View.VISIBLE
+        binding.physicalKeyboardShortcut.visibility = View.VISIBLE
+        if (inputMode == null) {
+            binding.modifierRow.visibility = View.GONE
+            binding.physicalKeyboard.visibility = View.GONE
+        }
+        updateModeHighlights()
     }
 
     /** Re-apply a saved overlay position, clamped to the room available now. */
@@ -1622,15 +1843,21 @@ class MainActivity : AppCompatActivity() {
         restoreOverlayPosition(binding.modifierRow, prefs.modifierRowX, prefs.modifierRowY)
     }
 
-
     /** Called from both connection callbacks and manual disconnect. */
     private fun syncKeyboardUi(connected: Boolean) {
-        if (!connected) keyboardBridge.stop()
+        if (!connected) {
+            inputMode = null
+            keyboardBridge.stop()
+        }
         binding.keyboardButton.visibility = if (connected) View.VISIBLE else View.GONE
         if (connected) {
             restoreKeyboardButtonPosition()
+            restorePhysicalKeyboardPosition()
         }
-        if (!connected) binding.modifierRow.visibility = View.GONE
+        if (!connected) {
+            binding.modifierRow.visibility = View.GONE
+            binding.physicalKeyboard.visibility = View.GONE
+        }
         updateKeyboardButtonState()
     }
 
@@ -1724,6 +1951,9 @@ class MainActivity : AppCompatActivity() {
 
         streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
         streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
+        streamClient?.onCapsLockStateChanged = { enabled ->
+            runOnUiThread { binding.macKeyboardView.setMacCapsLock(enabled) }
+        }
         streamClient?.onMacStatusJson = { json ->
             MacStatusWire.parse(json)?.wake?.let { wake ->
                 prefs.wakeToken = wake.token
@@ -1733,7 +1963,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical, dynamic ->
-            mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic")
+            mainDiag(
+                "onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic",
+            )
             warnIfAvcOnlyWithoutNegotiation()
             displayWidth = width
             displayHeight = height
@@ -2034,13 +2266,16 @@ class MainActivity : AppCompatActivity() {
 
                 streamClient?.onCodecSelected = { isHevc -> onStreamCodecSelected(isHevc) }
                 streamClient?.onAudioFrame = { pcm, timestampNs -> handleAudioFrame(pcm, timestampNs) }
+                streamClient?.onCapsLockStateChanged = { enabled ->
+                    runOnUiThread { binding.macKeyboardView.setMacCapsLock(enabled) }
+                }
                 streamClient?.onMacStatusJson = { json ->
-            MacStatusWire.parse(json)?.wake?.let { wake ->
-                prefs.wakeToken = wake.token
-                prefs.wakePort = wake.port
-            }
-            macTabController?.update(json)
-        }
+                    MacStatusWire.parse(json)?.wake?.let { wake ->
+                        prefs.wakeToken = wake.token
+                        prefs.wakePort = wake.port
+                    }
+                    macTabController?.update(json)
+                }
                 streamClient?.onConnectionFailed = { e ->
                     if (autoConnectInProgress) {
                         mainDiag("auto-connect retry — ${e.message ?: "connection failed"}")
@@ -2057,7 +2292,10 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 streamClient?.onDisplaySize = { width, height, rotation, flipHorizontal, flipVertical, dynamic ->
-                    mainDiag("onDisplaySize: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic")
+                    mainDiag(
+                        "onDisplaySize: ${width}x$height @ $rotation°" +
+                            ", h=$flipHorizontal, v=$flipVertical, dynamic=$dynamic",
+                    )
                     warnIfAvcOnlyWithoutNegotiation()
                     displayWidth = width
                     displayHeight = height
@@ -2097,10 +2335,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The player is created lazily: a screen-only Mac never sends audio. */
-    private fun handleAudioFrame(pcm: ByteArray, timestampNs: Long) {
-        val player = audioPlayer ?: AudioPlayer(lifecycleScope) { message ->
-            mainDiag("Audio playback: $message")
-        }.also { audioPlayer = it }
+    private fun handleAudioFrame(
+        pcm: ByteArray,
+        timestampNs: Long,
+    ) {
+        val player =
+            audioPlayer ?: AudioPlayer(lifecycleScope) { message ->
+                mainDiag("Audio playback: $message")
+            }.also { audioPlayer = it }
         player.start()
         player.enqueue(pcm, timestampNs)
     }
@@ -2289,6 +2531,7 @@ class MainActivity : AppCompatActivity() {
         if (::keyboardBridge.isInitialized) {
             restoreKeyboardButtonPosition()
             restoreModifierRowPosition()
+            restorePhysicalKeyboardPosition()
         }
         if (hostDynamicOrientation && isConnected) {
             reportCurrentOrientation(delayMs = 800)

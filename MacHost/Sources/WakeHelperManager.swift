@@ -15,11 +15,11 @@ final class WakeHelperManager {
     }
 
     private var bundleSuffix: String {
-        Bundle.main.bundleIdentifier == "com.sidescreen.app.debug" ? ".debug" : ""
+        Bundle.main.bundleIdentifier == "com.kyimal.app.debug" ? ".debug" : ""
     }
 
     private var label: String {
-        "com.sidescreen.kyimal.wake\(bundleSuffix)"
+        "com.kyimal.wake\(bundleSuffix)"
     }
 
     private var supportDirectoryName: String {
@@ -133,6 +133,10 @@ final class WakeHelperManager {
         """
         try plist.write(to: plistURL, atomically: true, encoding: .utf8)
 
+        // The pre-1.2.2 launch agent had a different label but listened on the
+        // same loopback port. Unload it once or the new helper cannot bind.
+        removeLegacyWakeHelper()
+
         // Ignore bootout errors: the agent may not be loaded yet.
         _ = launchctl(["bootout", "gui/\(uid)/\(label)"])
         guard launchctl(["bootstrap", "gui/\(uid)", plistURL.path]) else {
@@ -157,6 +161,15 @@ final class WakeHelperManager {
     private func token() -> String? {
         try? String(contentsOf: tokenURL, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func removeLegacyWakeHelper() {
+        let legacy = "com.sidescreen.kyimal.wake\(bundleSuffix)"
+        _ = launchctl(["bootout", "gui/\(uid)/\(legacy)"])
+        let legacyPlist = home.appendingPathComponent(
+            "Library/LaunchAgents/\(legacy).plist", isDirectory: false
+        )
+        try? FileManager.default.removeItem(at: legacyPlist)
     }
 
     private func isLoaded() -> Bool {

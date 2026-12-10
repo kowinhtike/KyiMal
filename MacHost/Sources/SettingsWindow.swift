@@ -73,7 +73,7 @@ struct VisualEffectBlur: NSViewRepresentable {
 
 /// The pages of the settings window, in sidebar order.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case overview, display, general, about
+    case overview, display, general, guide, support, about
 
     var id: String { rawValue }
 
@@ -82,6 +82,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .overview: return "Overview"
         case .display: return "Display"
         case .general: return "General"
+        case .guide: return "Guide"
+        case .support: return "Donate"
         case .about: return "About"
         }
     }
@@ -91,6 +93,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .overview: return "house"
         case .display: return "display"
         case .general: return "gearshape"
+        case .guide: return "book"
+        case .support: return "heart"
         case .about: return "info.circle"
         }
     }
@@ -333,6 +337,8 @@ struct SettingsView: View {
         case .overview: overviewPane
         case .display: displayPane
         case .general: generalPane
+        case .guide: GuideContent()
+        case .support: SupportContent()
         case .about: AboutContent(updater: updater)
         }
     }
@@ -1521,6 +1527,208 @@ struct SidebarItem: View {
     }
 }
 
+/// The Guide page: what Kyi Mal is for and the shortest path through it.
+/// Written for the two people who actually use it — someone whose MacBook
+/// display is broken or gone, and someone who wants a second screen to carry.
+struct GuideContent: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What Kyi Mal is for")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                Text("Kyi Mal gives your Mac a screen you can hold. An Android tablet becomes a real second display over USB or Wi‑Fi — extend the desktop, mirror it, or let the tablet be the Mac's only screen when the built‑in display is broken, detached or gone. Touch and Mac system sound come with it, and the tablet keyboard types into whatever field has focus on the Mac.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frostedCard()
+
+            FrostedGroupBox(title: "First run", icon: "1.circle") {
+                VStack(alignment: .leading, spacing: 12) {
+                    step("1", "Allow Screen Recording",
+                         "macOS asks once on the first launch. Without it the stream is a black rectangle.")
+                    step("2", "Start the server",
+                         "Overview → Start Server. The virtual display is created the moment a tablet connects.")
+                    step("3", "Connect the tablet",
+                         "USB: plug in and allow debugging. Wi‑Fi: scan the QR code from the tablet app.")
+                    step("4", "Pick a layout",
+                         "Display → Extend beside Mac, Extend as main, or Mirror a display.")
+                }
+            }
+
+            FrostedGroupBox(title: "A Mac with no working screen", icon: "laptopcomputer") {
+                VStack(alignment: .leading, spacing: 12) {
+                    bullet("Turn on Start at login and Auto‑start",
+                           "General. After a reboot the app and the server come back on their own — there is no screen to click.")
+                    bullet("Super connect",
+                           "Launches Kyi Mal on a Mac where it is not running at all, from the tablet's Mac page.")
+                    bullet("Apply rescue setup",
+                           "Tablet → Mac page. One tap sets auto‑start, USB mode, tablet as main, touch, tablet‑only sound and the Sharp text preset.")
+                }
+            }
+
+            FrostedGroupBox(title: "Display modes", icon: "rectangle.on.rectangle") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(DisplayMode.allCases) { mode in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(mode.label)
+                                .font(.system(size: 12, weight: .medium))
+                            Text(mode.help)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            FrostedGroupBox(title: "Typing on the Mac", icon: "keyboard") {
+                VStack(alignment: .leading, spacing: 12) {
+                    bullet("Floating keyboard button (tablet)",
+                           "Opens the tablet's own keyboard. Burmese, emoji and autocorrect work because text is injected as Unicode.")
+                    bullet("⌨ chip",
+                           "A full Mac keyboard. The right choice for secure fields, the lock screen and shortcuts.")
+                    bullet("Accessibility permission",
+                           "Required for typing into the Mac. General shows whether it is granted.")
+                }
+            }
+
+            FrostedGroupBox(title: "If something is wrong", icon: "exclamationmark.triangle") {
+                VStack(alignment: .leading, spacing: 12) {
+                    bullet("Black screen",
+                           "Screen Recording is off, or the tablet connected before the server started.")
+                    bullet("USB: no tablet found",
+                           "Install adb — brew install --cask android-platform-tools — then run adb devices.")
+                    bullet("Wi‑Fi will not pair",
+                           "Both devices must be on the same network, and the QR code expires after a few minutes.")
+                    bullet("Picture looks stretched",
+                           "The stream keeps its exact aspect ratio, so black bars are normal and touch still follows the picture.")
+                }
+            }
+        }
+    }
+
+    private func step(_ number: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(number)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(Color.accentColor))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func bullet(_ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: 4))
+                .foregroundColor(.secondary)
+                .padding(.top, 5)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// The Donate page: one quiet, opt-in place to thank the developer. Nothing
+/// in the app is gated behind it — every feature is already free — and it is
+/// never shown unprompted, so it stays a thank-you rather than a nag.
+struct SupportContent: View {
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 26))
+                        .foregroundColor(.pink)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Support Kyi Mal")
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
+                        Text("Free and open source — always")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+
+                Divider()
+
+                Text("Kyi Mal is written by one person and stays free for everyone. If it earned a place on your desk, a small tip pays for the coffee and the late-night releases. Nothing in the app is locked behind it — every feature is already yours.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frostedCard()
+
+            FrostedGroupBox(title: "Donate", icon: "banknote") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("KBZPay · Aya Pay · WavePay · MMQR")
+                        .font(.system(size: 12, weight: .medium))
+
+                    HStack(spacing: 10) {
+                        Button(action: openDonationPage) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.up.right.square")
+                                Text("Open donation page")
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button(action: copyLink) {
+                            HStack(spacing: 6) {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                Text(copied ? "Copied" : "Copy link")
+                            }
+                            .font(.system(size: 12))
+                        }
+                    }
+                }
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 11))
+                Text("The donation page is hosted on Netlify and may not open from some networks — including inside Myanmar — unless a VPN is on. If it will not load, copy the link and open it with your VPN.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+        }
+    }
+
+    private func openDonationPage() {
+        NSWorkspace.shared.open(AppInfo.donate)
+    }
+
+    private func copyLink() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(AppInfo.donate.absoluteString, forType: .string)
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+    }
+}
+
 /// The About page: version and updates, what the app is, links, support, credits.
 struct AboutContent: View {
     @ObservedObject var updater: AppUpdater
@@ -1817,9 +2025,9 @@ struct RotationButton: View {
 /// three modes. Main-slot ownership is part of the choice instead of a
 /// second, easily missed toggle below it.
 enum DisplayMode: String, CaseIterable, Identifiable {
-    case extendBeside = "extendBeside"
-    case extendMain = "extendMain"
-    case mirror = "mirror"
+    case extendBeside
+    case extendMain
+    case mirror
 
     var id: String { rawValue }
 
@@ -1851,10 +2059,10 @@ enum DisplayMode: String, CaseIterable, Identifiable {
 /// `custom` means the user has gone into the detailed controls; it is saved
 /// per tablet like every preset so the exact tuned values come back.
 enum QuickPreset: String, CaseIterable, Identifiable {
-    case sharpText = "sharpText"
-    case light = "light"
-    case gaming = "gaming"
-    case custom = "custom"
+    case sharpText
+    case light
+    case gaming
+    case custom
 
     var id: String { rawValue }
 
@@ -1890,9 +2098,9 @@ enum QuickPreset: String, CaseIterable, Identifiable {
 /// it keeps the old default-on behaviour but mutes the Mac while the tablet
 /// plays, so there is only one copy of the sound.
 enum AudioOutputMode: String, CaseIterable, Identifiable {
-    case tabletOnly = "tabletOnly"
-    case macOnly = "macOnly"
-    case both = "both"
+    case tabletOnly
+    case macOnly
+    case both
 
     var id: String { rawValue }
 
@@ -2065,11 +2273,32 @@ class DisplaySettings: ObservableObject {
     /// once, so the auto-Customize observer does not fire for our own writes.
     private var isApplyingPresetOrProfile = false
     private var presetCancellable: AnyCancellable?
+
+    /// The six fields the Quick setup card owns. A named struct instead of a
+    /// six-element tuple keeps `presetSnapshot != now` readable and keeps
+    /// SwiftLint's `large_tuple` rule useful.
+    private struct PresetSnapshot: Equatable {
+        let resolution: String
+        let refreshRate: Int
+        let hiDPI: Bool
+        let bitrate: Int
+        let quality: String
+        let gamingBoost: Bool
+    }
+
     /// Last values the Quick setup card owns. Runtime changes (FPS, connection
     /// state) also fire objectWillChange, so compare snapshots instead.
-    private var presetSnapshot: (String, Int, Bool, Int, String, Bool)?
-    private var presetValues: (String, Int, Bool, Int, String, Bool) {
-        (resolution, refreshRate, hiDPI, bitrate, quality, gamingBoost)
+    private var presetSnapshot: PresetSnapshot?
+
+    private var presetValues: PresetSnapshot {
+        PresetSnapshot(
+            resolution: resolution,
+            refreshRate: refreshRate,
+            hiDPI: hiDPI,
+            bitrate: bitrate,
+            quality: quality,
+            gamingBoost: gamingBoost
+        )
     }
 
     var onToggleServer: (() -> Void)?

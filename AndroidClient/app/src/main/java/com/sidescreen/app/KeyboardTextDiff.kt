@@ -35,6 +35,20 @@ object KeyboardTextDiff {
     }
 
     /**
+     * A single appended ASCII character that the Mac can press as a real key.
+     * On the lock screen and in password fields Accessibility cannot read the
+     * text value, so the text-replace path fails there; key events still work.
+     * Burmese, emoji and multi-character changes stay on the text path.
+     */
+    fun appendedAsciiKeyCode(
+        old: String,
+        new: String,
+    ): Int? {
+        val char = appendedCharacter(old, new) ?: return null
+        return MacKeycodes.keyCodeFor(char)
+    }
+
+    /**
      * FNV-1a over UTF-16 units. The Mac host computes the same value so both
      * logs can be lined up when the wire path is suspect.
      */

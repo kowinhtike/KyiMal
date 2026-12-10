@@ -345,9 +345,9 @@ class ScreenCapture {
         let members = online.prefix(Int(count)).filter { CGDisplayIsInMirrorSet($0) != 0 }
         debugLog("Mirror set members: \(members) — virtual \(displayID) is a clone")
 
-        // The master mirrors nothing; the clones point at it.
-        let master = members.first { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
-        for candidate in ([master].compactMap { $0 } + members) {
+        // The primary display mirrors nothing; the clones point at it.
+        let primary = members.first { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+        for candidate in ([primary].compactMap { $0 } + members) {
             if let shareable = content.displays.first(where: { $0.displayID == candidate }) {
                 return shareable
             }

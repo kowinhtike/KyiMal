@@ -33,6 +33,7 @@ class StreamClient(
     // receive timestamp, and whether the frame can restart HEVC decoding.
     var onFrameReceived: ((ByteArray, Int, Long, Boolean) -> Unit)? = null
     var onConnectionStatus: ((Boolean) -> Unit)? = null
+
     /** width, height, rotation, flipH, flipV, dynamicOrientation. */
     var onDisplaySize: ((Int, Int, Int, Boolean, Boolean, Boolean) -> Unit)? = null
 
@@ -40,15 +41,15 @@ class StreamClient(
     var onDesktopSize: ((Int, Int) -> Unit)? = null
     var onStats: ((Double, Double) -> Unit)? = null
 
-    /// Fired when a connection attempt fails before it ever reaches the
-    /// streaming state. Kept separate from [onConnectionStatus] so an
-    /// auto-reconnect retry cannot trigger the full "disconnected" UI teardown
-    /// (fullscreen exit, orientation reset, settings panel rebuild) every 3 s.
+    // / Fired when a connection attempt fails before it ever reaches the
+    // / streaming state. Kept separate from [onConnectionStatus] so an
+    // / auto-reconnect retry cannot trigger the full "disconnected" UI teardown
+    // / (fullscreen exit, orientation reset, settings panel rebuild) every 3 s.
     var onConnectionFailed: ((Exception) -> Unit)? = null
 
-    /// True once the Mac sent displayConfig (type 1). Before that, a socket
-    /// close is just a failed attempt — often adb reverse accepting the local
-    /// connection while the Mac server is not running at all.
+    // / True once the Mac sent displayConfig (type 1). Before that, a socket
+    // / close is just a failed attempt — often adb reverse accepting the local
+    // / connection while the Mac server is not running at all.
     private var displayConfigReceived = false
     private var connectionReported = false
     private var streamingReported = false
@@ -61,6 +62,9 @@ class StreamClient(
 
     /** Raw type-23 JSON health snapshot, parsed by the Mac settings page. */
     var onMacStatusJson: ((String) -> Unit)? = null
+
+    /** Type-30 mirror of the effective Caps Lock flag (Mac XOR virtual). */
+    var onCapsLockStateChanged: ((Boolean) -> Unit)? = null
 
     /** Stream codec for sync-frame parsing. HEVC unless the server says otherwise. */
     @Volatile var streamCodecIsHevc = true
@@ -75,6 +79,7 @@ class StreamClient(
     private var diagFrameCount = 0L
     private var lastStatsTime = System.currentTimeMillis()
     private val keyframeRequestLock = Any()
+
     /** All client→server frames share one socket; writes must not interleave. */
     private val outputLock = Any()
     private var lastKeyframeRequestNs = 0L
@@ -161,6 +166,7 @@ class StreamClient(
                 advertiseFrameMetadataSupport()
                 advertiseAudioSupport()
                 advertiseMacStatusSupport()
+                advertiseModifierSyncSupport()
                 isConnected = true
                 lastKeyframeReceivedNs = 0L
                 synchronized(keyframeRequestLock) {
@@ -394,6 +400,7 @@ class StreamClient(
                 advertiseFrameMetadataSupport()
                 advertiseAudioSupport()
                 advertiseMacStatusSupport()
+                advertiseModifierSyncSupport()
                 isConnected = true
                 diagLog("Wireless connected to $host:$port — waiting for display config")
                 receiveData()
@@ -447,6 +454,31 @@ class StreamClient(
             out.flush()
             diagLog("Advertised Mac health status support")
         }
+    }
+
+    /** Payload-free opt-in for the Mac's modifier flag mirror (type 29). */
+    private fun advertiseModifierSyncSupport() {
+        outputStream?.let { out ->
+            out.writeByte(MESSAGE_CLIENT_SUPPORTS_MODIFIER_SYNC)
+            out.flush()
+            diagLog("Advertised Mac modifier sync support")
+        }
+    }
+
+    /** Type 31: absolute Caps Lock state requested by the tablet, high-bit encoded. */
+    fun sendCapsLockState(enabled: Boolean) {
+        if (!isConnected || !displayConfigReceived) return
+        // The payload is one high-bit byte, so even an old host that does not
+        // know type 31 skips it harmlessly like type 19. No capability gate.
+        // Use the writer queue: this is called from the UI thread, and writing
+        // directly to the socket would throw NetworkOnMainThreadException.
+        val packet =
+            byteArrayOf(
+                MESSAGE_CAPS_LOCK_STATE.toByte(),
+                (0x80 or if (enabled) 1 else 0).toByte(),
+            )
+        sendKeyboardFrame(packet)
+        diagLog("Requested Mac Caps Lock: $enabled")
     }
 
     /**
@@ -559,9 +591,19 @@ class StreamClient(
                             val flipHorizontal = flags and 1 == 1
                             val flipVertical = flags and 2 == 2
                             val dynamicOrientation = flags and 4 == 4
-                            diagLog("Display config: ${width}x$height @ $rotation°, h=$flipHorizontal, v=$flipVertical, dynamic=$dynamicOrientation")
+                            diagLog(
+                                "Display config: ${width}x$height @ $rotation°" +
+                                    ", h=$flipHorizontal, v=$flipVertical, dynamic=$dynamicOrientation",
+                            )
                             displayConfigReceived = true
-                            onDisplaySize?.invoke(width, height, rotation, flipHorizontal, flipVertical, dynamicOrientation)
+                            onDisplaySize?.invoke(
+                                width,
+                                height,
+                                rotation,
+                                flipHorizontal,
+                                flipVertical,
+                                dynamicOrientation,
+                            )
                             if (!streamingReported) {
                                 streamingReported = true
                                 // Only now is there a usable stream. A bare TCP
@@ -615,6 +657,11 @@ class StreamClient(
                             val jsonBytes = ByteArray(size)
                             input.readFully(jsonBytes)
                             onMacStatusJson?.invoke(String(jsonBytes, Charsets.UTF_8))
+                        }
+
+                        MESSAGE_MODIFIER_STATE -> {
+                            val capsOn = input.readByte().toInt() != 0
+                            onCapsLockStateChanged?.invoke(capsOn)
                         }
 
                         else -> {
@@ -673,6 +720,7 @@ class StreamClient(
 
     // Callback for latency measurement (round-trip ping/pong)
     var onLatencyMeasured: ((Double) -> Unit)? = null
+
     /**
      * Ask the host to send an IDR/sync frame.
      *
@@ -1023,6 +1071,11 @@ class StreamClient(
         private const val MESSAGE_CLIENT_ORIENTATION_CHANGED = 19
         private const val MESSAGE_CLIENT_SUPPORTS_AUDIO = 20
         private const val MESSAGE_AUDIO_FRAME = 21
+
+        // 22–28 are the Mac status, settings, wake and keyboard messages.
+        private const val MESSAGE_CLIENT_SUPPORTS_MODIFIER_SYNC = 29
+        private const val MESSAGE_MODIFIER_STATE = 30
+        private const val MESSAGE_CAPS_LOCK_STATE = 31
         private const val FRAME_FLAG_KEYFRAME = 1
         private const val KEYFRAME_REQUEST_FLAG_FORCE = 1
 

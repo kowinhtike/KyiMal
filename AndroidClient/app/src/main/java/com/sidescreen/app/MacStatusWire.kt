@@ -84,7 +84,10 @@ object MacStatusWire {
     }
 
     /** High-bit length prefix so the host can wait for a full TCP payload. */
-    private fun encodeCommandWithLength(type: Int, json: String): ByteArray {
+    private fun encodeCommandWithLength(
+        type: Int,
+        json: String,
+    ): ByteArray {
         val payload =
             json
                 .toByteArray(Charsets.US_ASCII)
@@ -100,10 +103,12 @@ object MacStatusWire {
         return byteArrayOf(type.toByte()) + length + payload
     }
 
-    private fun jsonString(value: String): String =
-        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    private fun jsonString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-    private fun encodeCommand(type: Int, json: String): ByteArray {
+    private fun encodeCommand(
+        type: Int,
+        json: String,
+    ): ByteArray {
         val payload =
             json
                 .toByteArray(Charsets.US_ASCII)

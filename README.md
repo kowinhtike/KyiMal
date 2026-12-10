@@ -79,7 +79,7 @@ Upstream is very good at getting pixels onto a tablet. Kyi Mal is aimed at the c
 - **Remembered arrangement** — where each physical display sits is saved too, so an order you set in System Settings survives a server restart instead of being recomputed in hot-plug order.
 - **Follow tablet position** — lay the tablet flat for a wide display, stand it upright for a tall one. The Mac reshapes the virtual display, restarts the server and the tablet reconnects automatically. Both sides must opt in.
 - **Quick setup** — one tap to choose Sharp text, Light, Gaming or full Customize. The selected preset is remembered per tablet.
-- **Touch input** — taps, scrolling, drag, long-press and two-finger gestures work on the virtual display.
+- **Touch input** — taps, scrolling, drag, long-press (= right-click) and two-finger gestures work on the virtual display.
 - **HiDPI (Retina)** — render at 2× for sharp text on high-resolution tablets.
 - **Gaming Boost** — 120 Hz, 1000 Mbps and ultra-low latency encoding.
 - **Headless / portable Mac** — fresh installs register the login item and auto-start the server (Screen Recording is requested once on the first launch), so the app and stream come back after a reboot without touching the Mac. Then use the tablet as the only screen. The Android **Mac** page reports health and applies a rescue preset without clicking on the Mac.
@@ -174,10 +174,12 @@ The Mac volume is restored on disconnect, stop or quit. Only the system mix is c
 
 ### Typing from the tablet
 
-1. Connect the tablet, then tap the **keyboard button** that floats over the stream.
-2. Tap the Mac text field you want to type into — the tablet's own keyboard now sends everything to it: letters, numbers, emoji, autocorrect, paste and composed scripts such as Burmese.
-3. Tap the button again to stop. Drag the button anywhere you like; its position is remembered per tablet.
-4. Need modifiers? Tap the **⌘** chip beside the keyboard icon to open the key panel: `⇧ tab ⌃ ⌥ ⌘ esc`, a row of arrows `← ↑ ↓ →`, and one-tap `⌘C ⌘V ⌘Z ⌘A ⌘Tab`. A latched modifier applies to the next key (⇧← selects text, ⌥← jumps a word, ⌘← goes to the start of the line). The panel is hidden by default and hides again when you stop typing; drag it by any empty part of its background, or by a key, to move it.
+1. Connect the tablet. The floating keyboard button group shows three chips from the start: the **keyboard icon** for the tablet's own keyboard, **⌘** for the modifier panel, and the gray **⌨** for the full floating keyboard. Tap the one you want — only that keyboard opens; the others stay closed.
+2. With the **keyboard icon** selected, tap the Mac text field you want to type into — the tablet's own keyboard now sends everything to it: letters, numbers, emoji, autocorrect, paste and composed scripts such as Burmese.
+3. Tap the active chip again to stop. Drag the group anywhere you like; its position is remembered per tablet.
+4. Need modifiers? Tap the **⌘** chip beside the keyboard icon to open the key panel: `⇧ tab ⌃ ⌥ ⌘ esc`, a row of arrows `← ↑ ↓ →`, a row of `⏎ space ⌫ ⌦ ⇤ ⇥`, and one-tap `⌘C ⌘V ⌘Z ⌘A ⌘Tab`. A latched modifier applies to the next key (⇧← selects text, ⌥← jumps a word, ⌘← goes to the start of the line). The panel is hidden by default and hides again when you stop typing; drag it by any empty part of its background, or by a key, to move it.
+5. For a Mac lock screen, password field or any app that hides its text from Accessibility, tap the gray **⌨** chip in the keyboard button group (or **keys** in the panel) for a full floating Mac keyboard: QWERTY letters, digits, punctuation, the four modifiers, Space, Return, deletes, Home/End and arrows. Every key is a real Mac key press, so it behaves just like a physical keyboard. Drag it anywhere and it remembers the position. Burmese and emoji still come from the tablet's own keyboard — the floating keyboard is the reliable fallback for secure fields, not a replacement for the IME.
+6. Tap **more** in the panel to search Mac-wide commands: **Spotlight** (`⌘Space`), **System settings** (`⌘,`), Find, New/Close/Minimize/Hide/Quit window, **Screenshot** (`⌘⇧4`), **Lock screen** (`⌃⌘Q`), **Force quit** (`⌥⌘Esc`) and the App switcher. These are ordinary Mac shortcuts sent from the tablet, so they work without a keyboard even when the Mac has no visible screen. The tablet keyboard returns to the Mac field when the list closes.
 
 The Mac types with Unicode injection, so any script works even when the Mac's own keyboard layout is different. When the focused Mac app exposes its text through Accessibility, Kyi Mal selects exactly the text it typed last time and replaces it — nothing is duplicated. In apps that hide their text, it uses a backspace-based fallback instead. Control keys (Return, Tab, Esc, arrows, Backspace on an empty line) are forwarded as real key presses, and typing after an arrow inserts at the new cursor position instead of retyping the word.
 

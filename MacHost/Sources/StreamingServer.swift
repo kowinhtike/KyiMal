@@ -78,6 +78,15 @@ private enum WireMessage {
     static let keyboardText: UInt8 = 27
     /// Client→server: high-bit-encoded control key (key code + modifier bits).
     static let keyboardKey: UInt8 = 28
+    /// Client→server, payload-free opt-in: "mirror the Mac's modifier flags".
+    /// The 1-byte state message is sent ONLY after this opt-in, so old clients
+    /// never see an unknown server message and lose stream alignment.
+    static let clientSupportsModifierSync: UInt8 = 29
+    /// Server→client, 1-byte payload: the effective Caps Lock flag (0/1).
+    static let modifierState: UInt8 = 30
+    /// Client→server, 1 high-bit payload byte: the absolute Caps Lock state
+    /// requested by the tablet. Old hosts skip the high-bit byte like type 19.
+    static let capsLockState: UInt8 = 31
 }
 
 private extension String {
@@ -310,6 +319,10 @@ class StreamingServer {
     var isAudioClientConnected: Bool { clientSupportsAudio && connectionReady && !isStopped }
     /// Set when the client opts in via type 22. Gates type 23 snapshots.
     private var clientWantsMacStatus = false
+    /// Set when the client opts in via type 29. Gates type 30 modifier state.
+    private var clientWantsModifierSync = false
+    private var modifierSyncTimer: DispatchSourceTimer?
+    private var lastCapsLockOn: Bool?
     /// Supplies a fresh JSON snapshot. Called on `networkQueue`; the owner must
     /// hop to the main actor internally because settings are @Published.
     var macStatusJSON: (() -> Data?)?
@@ -976,6 +989,27 @@ class StreamingServer {
                     startStatusSnapshots()
                 }
 
+            case WireMessage.clientSupportsModifierSync:
+                consumeInputBytes(1)
+                if !clientWantsModifierSync {
+                    clientWantsModifierSync = true
+                    debugLog("Client can mirror Mac modifier flags")
+                    sendModifierState(force: true)
+                    startModifierSync()
+                }
+
+            case WireMessage.capsLockState:
+                // One high-bit byte: the absolute Caps Lock state requested by
+                // the tablet. Old hosts skip it harmlessly. Apply it through
+                // IOHIDSystem so Mac shortcuts, text input and the physical
+                // keyboard LED all see the same latch as a real key press.
+                let byte = inputByte(at: 0)
+                consumeInputBytes(1)
+                let requested = byte & 0x7F != 0
+                let applied = MacCapsLockController.setEnabled(requested)
+                debugLog("Caps Lock request from tablet: \(requested), applied=\(applied)")
+                sendModifierState(force: true)
+
             case WireMessage.applyHeadlessPreset:
                 // Type + high-bit ASCII JSON. Consume exactly the payload so a
                 // coalesced touch/ping message behind it stays aligned.
@@ -1204,9 +1238,10 @@ class StreamingServer {
     /// after disconnect.
     private func clearStatusClientState() {
         stopStatusSnapshots()
-        guard clientWantsMacStatus else { return }
+        stopModifierSync()
         clientWantsMacStatus = false
-        debugLog("Mac status client gone — health snapshots stopped")
+        clientWantsModifierSync = false
+        debugLog("Mac status client gone — health and modifier snapshots stopped")
     }
 
     private func startStatusSnapshots() {
@@ -1224,6 +1259,43 @@ class StreamingServer {
     private func stopStatusSnapshots() {
         statusSnapshotTimer?.cancel()
         statusSnapshotTimer = nil
+    }
+
+    // MARK: - Modifier flag mirror (type 30)
+
+    /// The Mac owns Caps Lock: the virtual keyboard sends a real key 57, and
+    /// this poll mirrors whatever the hardware flag says. 200 ms is fast
+    /// enough to look immediate to a finger while staying cheap on an idle
+    /// headless Mac.
+    private func startModifierSync() {
+        guard modifierSyncTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: networkQueue)
+        timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.clientWantsModifierSync, !self.isStopped else { return }
+            self.sendModifierState(force: false)
+        }
+        modifierSyncTimer = timer
+        timer.resume()
+    }
+
+    private func stopModifierSync() {
+        modifierSyncTimer?.cancel()
+        modifierSyncTimer = nil
+        lastCapsLockOn = nil
+    }
+
+    private func sendModifierState(force: Bool) {
+        guard clientWantsModifierSync, let connection, !isStopped else { return }
+        let capsOn = MacCapsLockController.isEnabled()
+        if !force, lastCapsLockOn == capsOn { return }
+        lastCapsLockOn = capsOn
+
+        var packet = Data(capacity: 2)
+        packet.append(WireMessage.modifierState)
+        packet.append(capsOn ? 1 : 0)
+        connection.send(content: packet, completion: .contentProcessed { _ in })
+        debugLog("Mirrored Caps Lock to tablet: \(capsOn)")
     }
 
     /// Type 23: 4-byte big-endian JSON length + UTF-8 snapshot. Only sent to

@@ -18,7 +18,10 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.sidescreen.app"
+        // Kyi Mal has its own identity so it installs alongside upstream
+        // Side Screen. The Kotlin namespace above stays com.sidescreen.app —
+        // it only names generated R/BuildConfig classes, not the installed app.
+        applicationId = "com.kyimal.app"
         minSdk = 26
         targetSdk = 36
         versionCode = computedVersionCode

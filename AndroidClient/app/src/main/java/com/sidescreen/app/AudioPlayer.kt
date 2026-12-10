@@ -34,10 +34,12 @@ class AudioPlayer(
 
     // Mac sends 20 ms PCM blocks. Keeping only three of them bounds queue
     // delay to ~60 ms; a deeper queue just holds audio that is already late.
-    private fun newQueue() = Channel<Any>(
-        capacity = 3,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
+    private fun newQueue() =
+        Channel<Any>(
+            capacity = 3,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+
     private var queue = newQueue()
 
     val isRunning: Boolean get() = track != null
@@ -47,69 +49,72 @@ class AudioPlayer(
         if (track != null) return
         if (queue.isClosedForSend) queue = newQueue()
         try {
-            val bufferSize = AudioTrack.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_OUT_STEREO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
+            val bufferSize =
+                AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                )
             if (bufferSize <= 0) throw IllegalStateException("AudioTrack reports an unsupported format")
 
-            val newTrack = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                        .build()
-                )
-                // ~20 ms instead of the old ~100 ms. getMinBufferSize already
-                // accounts for the device's fast-mixer floor, so never go below it.
-                .setBufferSizeInBytes(maxOf(bufferSize, SAMPLE_RATE / 50 * 4))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                .build()
+            val newTrack =
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build(),
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .build(),
+                    )
+                    // ~20 ms instead of the old ~100 ms. getMinBufferSize already
+                    // accounts for the device's fast-mixer floor, so never go below it.
+                    .setBufferSizeInBytes(maxOf(bufferSize, SAMPLE_RATE / 50 * 4))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                    .build()
 
             newTrack.play()
             track = newTrack
-            writer = scope.launch(Dispatchers.IO) {
-                var bytesWritten = 0L
-                var lastWriteLog = System.currentTimeMillis()
-                try {
-                    for (item in queue) {
-                        if (item === StopSignal) break
-                        val pcm = item as ByteArray
-                        try {
-                            val written = newTrack.write(pcm, 0, pcm.size)
-                            bytesWritten += written
-                            val now = System.currentTimeMillis()
-                            if (now - lastWriteLog >= 5_000) {
-                                Log.i(TAG, "Audio written $bytesWritten bytes in 5s")
-                                lastWriteLog = now
-                                bytesWritten = 0
-                            }
-                        } catch (e: Exception) {
-                            Log.e(TAG, "AudioTrack write failed", e)
-                            onError?.invoke(e.message ?: "Audio playback failed")
-                            break
-                        }
-                    }
-                } finally {
+            writer =
+                scope.launch(Dispatchers.IO) {
+                    var bytesWritten = 0L
+                    var lastWriteLog = System.currentTimeMillis()
                     try {
-                        newTrack.stop()
-                    } catch (_: IllegalStateException) {
+                        for (item in queue) {
+                            if (item === StopSignal) break
+                            val pcm = item as ByteArray
+                            try {
+                                val written = newTrack.write(pcm, 0, pcm.size)
+                                bytesWritten += written
+                                val now = System.currentTimeMillis()
+                                if (now - lastWriteLog >= 5_000) {
+                                    Log.i(TAG, "Audio written $bytesWritten bytes in 5s")
+                                    lastWriteLog = now
+                                    bytesWritten = 0
+                                }
+                            } catch (e: Exception) {
+                                Log.e(TAG, "AudioTrack write failed", e)
+                                onError?.invoke(e.message ?: "Audio playback failed")
+                                break
+                            }
+                        }
+                    } finally {
+                        try {
+                            newTrack.stop()
+                        } catch (_: IllegalStateException) {
+                        }
+                        newTrack.release()
+                        if (track === newTrack) track = null
+                        queue.close()
+                        Log.i(TAG, "Audio writer stopped")
                     }
-                    newTrack.release()
-                    if (track === newTrack) track = null
-                    queue.close()
-                    Log.i(TAG, "Audio writer stopped")
                 }
-            }
             Log.i(TAG, "System audio playback started")
         } catch (e: Exception) {
             Log.e(TAG, "Could not start audio playback", e)
@@ -118,7 +123,10 @@ class AudioPlayer(
     }
 
     /** Non-blocking: the receive loop must never wait for the speaker. */
-    fun enqueue(pcm: ByteArray, _timestampNs: Long) {
+    fun enqueue(
+        pcm: ByteArray,
+        _timestampNs: Long,
+    ) {
         if (track == null) return
         // The timestamp is kept in the API for future A/V alignment.
         queue.trySend(pcm)

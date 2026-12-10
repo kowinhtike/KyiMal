@@ -37,7 +37,7 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.sidescreen.app</string>
+    <string>com.kyimal.app</string>
     <key>CFBundleName</key>
     <string>Kyi Mal</string>
     <key>CFBundleVersion</key>
