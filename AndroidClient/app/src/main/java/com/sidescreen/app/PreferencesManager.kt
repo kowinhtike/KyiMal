@@ -24,6 +24,28 @@ class PreferencesManager(
         get() = prefs.getFloat("overlay_y", -1f)
         set(value) = prefs.edit().putFloat("overlay_y", value).apply()
 
+    // Last dragged position of the floating keyboard button, in parent pixels.
+    // Negative means "never dragged" — keep the layout default (top-left).
+    var keyboardButtonX: Float
+        get() = prefs.getFloat("keyboard_button_x", -1f)
+        set(value) = prefs.edit().putFloat("keyboard_button_x", value).apply()
+
+    var keyboardButtonY: Float
+        get() = prefs.getFloat("keyboard_button_y", -1f)
+        set(value) = prefs.edit().putFloat("keyboard_button_y", value).apply()
+
+    // Same idea for the modifier row that appears while typing.
+    var modifierRowX: Float
+        get() = prefs.getFloat("modifier_row_x", -1f)
+        set(value) = prefs.edit().putFloat("modifier_row_x", value).apply()
+
+    var modifierRowY: Float
+        get() = prefs.getFloat("modifier_row_y", -1f)
+        set(value) = prefs.edit().putFloat("modifier_row_y", value).apply()
+
+    // And for the floating app-switcher buttons.
+
+
     var settingsButtonX: Float
         get() = prefs.getFloat("settings_x", -1f)
         set(value) = prefs.edit().putFloat("settings_x", value).apply()

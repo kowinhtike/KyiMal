@@ -2,6 +2,9 @@ import Foundation
 import Network
 import os
 
+/// 16 KB body limit × 2 hex chars on the wire.
+private let KeyboardCodecLengthLimit = 16_384 * 2
+
 private enum WireMessage {
     static let legacyVideoFrame: UInt8 = 0
     static let displayConfig: UInt8 = 1
@@ -70,6 +73,11 @@ private enum WireMessage {
     /// Client→server: ask the running app to start the server without any Mac
     /// interaction. One high-bit padding byte keeps old hosts skipping it.
     static let startMacServer: UInt8 = 26
+    /// Client→server: high-bit-encoded text operation from the tablet IME.
+    /// Body = 2-byte large-endian grapheme delete count + UTF-8 text.
+    static let keyboardText: UInt8 = 27
+    /// Client→server: high-bit-encoded control key (key code + modifier bits).
+    static let keyboardKey: UInt8 = 28
 }
 
 private extension String {
@@ -200,6 +208,8 @@ class StreamingServer {
     var onCodecNegotiated: ((StreamCodec) -> Void)?
     // Touch callback: (x1, y1, action, pointerCount, x2, y2)
     var onTouchEvent: ((Float, Float, Int, Int, Float, Float) -> Void)?
+    /// Fired on the main queue for decrypted tablet keyboard operations.
+    var onKeyboardInput: ((KeyboardInputCommand) -> Void)?
     var onStats: ((Double, Double) -> Void)?
     var onKeyframeRequested: ((Bool) -> Void)?
     // Whether host wants to receive touch events from client. Ping/pong is
@@ -1073,6 +1083,33 @@ class StreamingServer {
                         debugLog("Identity arrived after startup — profile applies on next connect")
                     }
                 }
+
+            case WireMessage.keyboardText, WireMessage.keyboardKey:
+                // Type + 4 high-bit length bytes + high-bit ASCII hex body.
+                // The length is essential: IME bursts arrive in arbitrary TCP
+                // chunks, and a partial frame must not be parsed as text.
+                guard inputBuffer.count >= 5 else { return }
+                let lengthBytes = (1...4).map { inputByte(at: $0) }
+                guard lengthBytes.allSatisfy({ $0 & 0x80 != 0 }) else {
+                    debugLog("Malformed keyboard frame length — ignoring")
+                    consumeInputBytes(1)
+                    continue
+                }
+                let payloadLength = lengthBytes.reduce(0) { ($0 << 7) | Int($1 & 0x7F) }
+                guard payloadLength > 0, payloadLength <= KeyboardCodecLengthLimit else {
+                    debugLog("Implausible keyboard frame length \(payloadLength) — ignoring")
+                    consumeInputBytes(5)
+                    continue
+                }
+                guard inputBuffer.count >= 5 + payloadLength else { return }
+                let packet = Data(inputBuffer.prefix(5 + payloadLength))
+                consumeInputBytes(5 + payloadLength)
+                guard let command = KeyboardInputCodec.decode(packet) else {
+                    debugLog("Malformed keyboard frame payload — ignoring")
+                    continue
+                }
+                let callback = onKeyboardInput
+                DispatchQueue.main.async { callback?(command) }
 
             default:
                 debugLog("Unknown client input type: \(msgType)")

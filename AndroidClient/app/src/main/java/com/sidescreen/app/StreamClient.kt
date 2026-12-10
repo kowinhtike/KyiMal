@@ -75,6 +75,8 @@ class StreamClient(
     private var diagFrameCount = 0L
     private var lastStatsTime = System.currentTimeMillis()
     private val keyframeRequestLock = Any()
+    /** All client→server frames share one socket; writes must not interleave. */
+    private val outputLock = Any()
     private var lastKeyframeRequestNs = 0L
     private var lastKeyframeReceivedNs = 0L
 
@@ -646,21 +648,23 @@ class StreamClient(
 
         touchScope.launch {
             try {
-                socket?.getOutputStream()?.let { out ->
-                    val count = pointerCount.coerceIn(1, 2)
-                    val size = 6 + count * 8 // 1 type + 1 count + N*(4x+4y) + 4 action
-                    val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
-                    buffer.put(2.toByte())
-                    buffer.put(count.toByte())
-                    buffer.putFloat(x)
-                    buffer.putFloat(y)
-                    if (count == 2) {
-                        buffer.putFloat(x2)
-                        buffer.putFloat(y2)
+                synchronized(outputLock) {
+                    socket?.getOutputStream()?.let { out ->
+                        val count = pointerCount.coerceIn(1, 2)
+                        val size = 6 + count * 8 // 1 type + 1 count + N*(4x+4y) + 4 action
+                        val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+                        buffer.put(2.toByte())
+                        buffer.put(count.toByte())
+                        buffer.putFloat(x)
+                        buffer.putFloat(y)
+                        if (count == 2) {
+                            buffer.putFloat(x2)
+                            buffer.putFloat(y2)
+                        }
+                        buffer.putInt(action)
+                        out.write(buffer.array())
+                        out.flush()
                     }
-                    buffer.putInt(action)
-                    out.write(buffer.array())
-                    out.flush()
                 }
             } catch (_: Exception) {
             }
@@ -701,9 +705,11 @@ class StreamClient(
         diagLog("Requesting keyframe: reason=$reason, force=$force")
         touchScope.launch {
             try {
-                outputStream?.let { out ->
-                    out.write(byteArrayOf(MESSAGE_KEYFRAME_REQUEST.toByte(), flags.toByte()))
-                    out.flush()
+                synchronized(outputLock) {
+                    outputStream?.let { out ->
+                        out.write(byteArrayOf(MESSAGE_KEYFRAME_REQUEST.toByte(), flags.toByte()))
+                        out.flush()
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -720,9 +726,11 @@ class StreamClient(
         val payload = (0x80 or (steps and 0x03)).toByte()
         touchScope.launch {
             try {
-                outputStream?.let { out ->
-                    out.write(byteArrayOf(MESSAGE_CLIENT_ORIENTATION_CHANGED.toByte(), payload))
-                    out.flush()
+                synchronized(outputLock) {
+                    outputStream?.let { out ->
+                        out.write(byteArrayOf(MESSAGE_CLIENT_ORIENTATION_CHANGED.toByte(), payload))
+                        out.flush()
+                    }
                 }
                 diagLog("Reported tablet orientation: ${(steps and 0x03) * 90}°")
             } catch (_: Exception) {
@@ -792,12 +800,51 @@ class StreamClient(
         if (!isConnected) return
         touchScope.launch {
             try {
-                socket?.getOutputStream()?.let { out ->
-                    val buffer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
-                    buffer.put(4.toByte()) // Type 4: ping
-                    buffer.putLong(System.nanoTime())
-                    out.write(buffer.array())
-                    out.flush()
+                synchronized(outputLock) {
+                    socket?.getOutputStream()?.let { out ->
+                        val buffer = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN)
+                        buffer.put(4.toByte()) // Type 4: ping
+                        buffer.putLong(System.nanoTime())
+                        out.write(buffer.array())
+                        out.flush()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Type 27: replace [deleteBefore] graphemes before the Mac cursor with
+     * [text]. Text is never logged — password fields can be the target.
+     */
+    fun sendKeyboardText(
+        deleteBefore: Int,
+        text: String,
+    ) {
+        if (!isConnected || !displayConfigReceived) return
+        val packet = KeyboardInputWire.encodeText(deleteBefore, text) ?: return
+        sendKeyboardFrame(packet)
+    }
+
+    /** Type 28: control key with optional modifier bitmask. */
+    fun sendKeyboardKey(
+        keyCode: Int,
+        modifiers: Int = 0,
+    ) {
+        if (!isConnected || !displayConfigReceived) return
+        val packet = KeyboardInputWire.encodeKey(keyCode, modifiers) ?: return
+        sendKeyboardFrame(packet)
+    }
+
+    private fun sendKeyboardFrame(packet: ByteArray) {
+        touchScope.launch {
+            try {
+                synchronized(outputLock) {
+                    outputStream?.let { out ->
+                        out.write(packet)
+                        out.flush()
+                    }
                 }
             } catch (_: Exception) {
             }

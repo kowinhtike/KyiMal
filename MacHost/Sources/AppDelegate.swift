@@ -1105,6 +1105,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             streamingServer?.onClientConnected = { [weak self] in
                 guard let self = self else { return }
                 self.screenCapture?.requestKeyframeOrReplayCachedFrame(force: true)
+                // A fresh client means a fresh keyboard session; a stale anchor
+                // would make its first keystroke overwrite earlier text.
+                self.lastInjectedKeyboardText = ""
+                self.lastClientKeyboardText = ""
+                self.keyboardAnchorUnknown = false
                 Task { @MainActor in
                     self.settings.clientConnected = true
                     // Only now is there a tablet that can actually see this
@@ -1199,6 +1204,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             streamingServer?.onTouchEvent = { [weak self] x, y, action, pointerCount, x2, y2 in
                 self?.handleTouch(x: x, y: y, action: action, pointerCount: pointerCount, x2: x2, y2: y2)
+            }
+            streamingServer?.onKeyboardInput = { [weak self] command in
+                self?.handleKeyboardInput(command)
             }
             streamingServer?.onOrientationChanged = { [weak self] steps in
                 guard let self else { return }
@@ -1599,6 +1607,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let eventSource = CGEventSource(stateID: .hidSystemState)
     private var accessibilityWarningShown = false
+    private var keyboardAccessibilityWarningShown = false
+
+    /// Exact UTF-16 text this app last typed into the Mac's focused control.
+    /// The tablet sends the full desired value each time, so this is the only
+    /// state needed to replace it precisely instead of guessing at backspaces.
+    private var lastInjectedKeyboardText = ""
+    /// The tablet's own mirror of the field. It survives a lost anchor so a
+    /// same-length change (Burmese composing merges into one cluster) can still
+    /// be located and applied.
+    private var lastClientKeyboardText = ""
+    /// Set once an arrow/Home/End/Return moved the caret: what we injected is
+    /// no longer the text sitting just before the caret, so the next change has
+    /// to be applied as a difference instead of a full replace.
+    private var keyboardAnchorUnknown = false
+    /// Per-keystroke tracing to /tmp/kyimal-kb.log. Only the debug variant
+    /// writes it, so the shipped build does no file I/O while typing.
+    private let keyboardDebugLogging =
+        Bundle.main.bundleIdentifier?.hasSuffix(".debug") ?? false
     private var gestureState: GestureState = .idle
     private var lastTouchTime: UInt64 = 0
 
@@ -1864,6 +1890,402 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Event Injection
+
+    /// Tablet IME operations. Mouse injection already requires Accessibility;
+    /// keyboard injection reuses the same trust check rather than adding a new prompt.
+    private func handleKeyboardInput(_ command: KeyboardInputCommand) {
+        guard AXIsProcessTrusted() else {
+            if !keyboardAccessibilityWarningShown {
+                keyboardAccessibilityWarningShown = true
+                print("⚠️ Accessibility not granted - tablet keyboard ignored")
+                settings.hasAccessibilityPermission = false
+            }
+            return
+        }
+
+        switch command {
+        case let .text(deleteBefore, text):
+            // The tablet always sends the complete new value, so the reliable
+            // primitive is "select exactly what we typed last time, then type
+            // the new value". Counting backspaces cannot work: Android counts
+            // graphemes, the Mac deletes characters, and Burmese clusters make
+            // the two disagree — which left duplicated prefixes behind.
+            replaceInjectedKeyboardText(with: text, hintedDelete: deleteBefore)
+        case let .key(code, modifiers):
+            kbLog("key code=\(code) mods=\(modifiers)")
+            // Anything that moves the caret invalidates our tail model.
+            if Self.caretMovingKeyCodes.contains(code) {
+                lastInjectedKeyboardText = ""
+                keyboardAnchorUnknown = true
+            }
+            injectKeyboardKey(code, modifiers: modifiers)
+        }
+    }
+
+    /// Virtual key codes that move the insertion point or leave the field.
+    private static let caretMovingKeyCodes: Set<UInt8> = [
+        36, 48, 53, 115, 119, 123, 124, 125, 126,
+    ]
+
+
+    /// Debug-only proof that the field really ends with what we meant to type.
+    private func verifyInjectedKeyboardText(_ text: String) {
+        guard keyboardDebugLogging else { return }
+        // The target app processes the posted event on its own thread, so give
+        // it a moment before reading the field back.
+        Thread.sleep(forTimeInterval: 0.03)
+        guard let snapshot = focusedTextField() else {
+            kbLog("verify=no-ax")
+            return
+        }
+        let value = snapshot.value as NSString
+        let caret = snapshot.caretUTF16 ?? value.length
+        let length = text.utf16.count
+        let ok: Bool
+        if caret >= length, caret <= value.length {
+            ok = value.substring(with: NSRange(location: caret - length, length: length)) == text
+        } else {
+            ok = false
+        }
+        kbLog("verify match=\(ok) valueLen=\(value.length) caret=\(caret) want=\(length)")
+    }
+
+    private func replaceInjectedKeyboardText(with text: String, hintedDelete: Int) {
+        let previous = lastInjectedKeyboardText
+        let clientPrevious = lastClientKeyboardText
+        lastClientKeyboardText = text
+        kbLog("recv del=\(hintedDelete) len=\(text.utf16.count) sig=\(Self.signature(text))")
+
+        // An empty value with nothing to delete is the tablet's "new typing
+        // session" marker: forget the anchor so the next keystroke appends
+        // instead of overwriting the previous session's text.
+        if text.isEmpty, hintedDelete == 0 {
+            kbLog("reset-anchor prevLen=\(previous.utf16.count)")
+            lastInjectedKeyboardText = ""
+            keyboardAnchorUnknown = false
+            return
+        }
+
+        // The caret was moved by an arrow/Home/End, so what we typed is no
+        // longer the text just before it. Typing the whole mirror again would
+        // duplicate the word, so only the difference is applied.
+        if keyboardAnchorUnknown {
+            applyKeyboardDelta(text, deletedGraphemes: hintedDelete, clientPrevious: clientPrevious)
+            return
+        }
+
+        if let snapshot = focusedTextField() {
+            let value = snapshot.value as NSString
+            let caret = snapshot.caretUTF16 ?? value.length
+            let selectionLength = snapshot.selectionLength
+            let previousLength = previous.utf16.count
+
+            var start = -1
+            if selectionLength == 0 {
+                if previousLength == 0 {
+                    start = caret
+                } else if caret >= previousLength, caret <= value.length {
+                    let candidate = NSRange(location: caret - previousLength, length: previousLength)
+                    if value.substring(with: candidate) == previous {
+                        start = caret - previousLength
+                    }
+                }
+                // The anchor can be stale after the user clicks elsewhere on the
+                // Mac. Look for our text just before the caret instead of
+                // blindly deleting characters that may not be ours.
+                if start < 0, previousLength > 0, caret > 0 {
+                    let found = value.range(
+                        of: previous,
+                        options: .backwards,
+                        range: NSRange(location: 0, length: min(caret, value.length))
+                    )
+                    if found.location != NSNotFound {
+                        start = found.location
+                        kbLog("anchor=search hit=\(found.location) len=\(found.length)")
+                    }
+                }
+            }
+
+            if start >= 0 {
+                let length = caret - start
+                let selected =
+                    length == 0 || setSelectedRange(snapshot.element, location: start, length: length)
+                if selected {
+                    kbLog(
+                        "mode=select role=\(snapshot.role) valueLen=\(value.length) "
+                            + "caret=\(caret) prevLen=\(previousLength) sel=\(length)"
+                    )
+                    if text.isEmpty {
+                        // Typing nothing does not remove a selection; one
+                        // backspace does, and it works in every text view.
+                        injectKeyboardKey(51, modifiers: 0)
+                    } else {
+                        injectUnicodeText(text)
+                    }
+                    lastInjectedKeyboardText = text
+                    verifyInjectedKeyboardText(text)
+                    return
+                }
+            }
+
+            // Accessibility gave us the field but no anchor we can trust. Typing
+            // without deleting can duplicate a tail, but deleting text we cannot
+            // identify is worse: it destroys the user's own content.
+            kbLog(
+                "mode=insert-only role=\(snapshot.role) valueLen=\(value.length) "
+                    + "caret=\(caret) prevLen=\(previousLength) selLen=\(selectionLength)"
+            )
+            injectUnicodeText(text)
+            lastInjectedKeyboardText = text
+            return
+        }
+
+        // No Accessibility text value at all (Electron, some web views). Fall
+        // back to the blind path, which is correct whenever the tablet's
+        // grapheme count matches the Mac's character count.
+        kbLog("mode=backspace-fallback reason=no-ax del=\(hintedDelete)")
+        for _ in 0..<min(hintedDelete, 1_024) {
+            injectKeyboardKey(51, modifiers: 0) // Backspace
+            Thread.sleep(forTimeInterval: 0.003)
+        }
+        injectUnicodeText(text)
+        lastInjectedKeyboardText = text
+    }
+
+    /// Apply a tablet text change when the caret has moved since we last typed.
+    ///
+    /// The tablet always sends "delete the whole mirror, insert the whole new
+    /// value", so the new value begins with the mirror it just asked us to
+    /// remove. Only the part beyond that is genuinely new — inserting it at the
+    /// caret is exactly what the user typed. A shorter value means the client
+    /// removed characters, which becomes that many backspaces.
+    private func applyKeyboardDelta(
+        _ text: String,
+        deletedGraphemes: Int,
+        clientPrevious: String
+    ) {
+        let graphemes = Array(text)
+
+        if deletedGraphemes > 0, graphemes.count > deletedGraphemes {
+            let appended = String(graphemes[deletedGraphemes...])
+            kbLog("mode=delta-append del=\(deletedGraphemes) len=\(appended.utf16.count)")
+            injectUnicodeText(appended)
+            lastInjectedKeyboardText = ""
+            verifyInjectedKeyboardText(appended)
+            return
+        }
+
+        if deletedGraphemes > graphemes.count {
+            let count = min(deletedGraphemes - graphemes.count, 1_024)
+            kbLog("mode=delta-delete count=\(count)")
+            for _ in 0..<count {
+                injectKeyboardKey(51, modifiers: 0) // Backspace
+                Thread.sleep(forTimeInterval: 0.003)
+            }
+            lastInjectedKeyboardText = ""
+            return
+        }
+
+        // Same length: the change happened inside the mirror. Burmese composing
+        // does this constantly (က → ကြ is still one cluster), so the old mirror
+        // is located in the field and replaced instead of being skipped.
+        if !clientPrevious.isEmpty, let snapshot = focusedTextField() {
+            let value = snapshot.value as NSString
+            let caret = snapshot.caretUTF16 ?? value.length
+            let found = value.range(
+                of: clientPrevious,
+                options: .backwards,
+                range: NSRange(location: 0, length: min(caret, value.length))
+            )
+            if found.location != NSNotFound,
+               setSelectedRange(snapshot.element, location: found.location, length: found.length) {
+                kbLog("mode=delta-reselect at=\(found.location) len=\(found.length)")
+                if text.isEmpty {
+                    injectKeyboardKey(51, modifiers: 0)
+                } else {
+                    injectUnicodeText(text)
+                }
+                lastInjectedKeyboardText = ""
+                verifyInjectedKeyboardText(text)
+                return
+            }
+        }
+
+        kbLog("mode=delta-skip del=\(deletedGraphemes) len=\(text.utf16.count)")
+    }
+
+    private struct FocusedTextField {
+        let element: AXUIElement
+        let role: String
+        let value: String
+        let caretUTF16: Int?
+        let selectionLength: Int
+    }
+
+    /// Best-effort read of the focused control. Returns nil for apps that do not
+    /// publish a text value through Accessibility (some Electron/web views).
+    private func focusedTextField() -> FocusedTextField? {
+        let system = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            system,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedRef
+        ) == .success, let focusedRef else { return nil }
+        let element = focusedRef as! AXUIElement
+
+        var roleRef: CFTypeRef?
+        let role =
+            AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success
+            ? (roleRef as? String ?? "") : ""
+
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &valueRef) == .success,
+              let value = valueRef as? String else { return nil }
+
+        var caret: Int?
+        var selectionLength = 0
+        var rangeRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(
+            element,
+            kAXSelectedTextRangeAttribute as CFString,
+            &rangeRef
+        ) == .success, let rangeRef, CFGetTypeID(rangeRef) == AXValueGetTypeID() {
+            var range = CFRange()
+            if AXValueGetValue(rangeRef as! AXValue, .cfRange, &range) {
+                selectionLength = range.length
+                caret = range.location + range.length
+            }
+        }
+        return FocusedTextField(
+            element: element,
+            role: role,
+            value: value,
+            caretUTF16: caret,
+            selectionLength: selectionLength
+        )
+    }
+
+    private func setSelectedRange(_ element: AXUIElement, location: Int, length: Int) -> Bool {
+        var settable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(
+            element,
+            kAXSelectedTextRangeAttribute as CFString,
+            &settable
+        ) == .success, settable.boolValue else { return false }
+        var range = CFRange(location: location, length: length)
+        guard let value = AXValueCreate(.cfRange, &range) else { return false }
+        return AXUIElementSetAttributeValue(
+            element,
+            kAXSelectedTextRangeAttribute as CFString,
+            value
+        ) == .success
+    }
+
+    /// FNV-1a over UTF-16 units, mirrored on the tablet so both logs can be
+    /// lined up when the wire path is in doubt.
+    private static func signature(_ value: String) -> String {
+        var hash: UInt32 = 2_166_136_261
+        for unit in value.utf16 {
+            hash ^= UInt32(unit)
+            hash = hash &* 16_777_619
+        }
+        return String(format: "%08x", hash)
+    }
+
+    private func kbLog(_ message: String) {
+        guard keyboardDebugLogging else { return }
+        let line = "\(Date().timeIntervalSince1970) \(message)\n"
+        let url = URL(fileURLWithPath: "/tmp/kyimal-kb.log")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func injectKeyboardKey(_ code: UInt8, modifiers: UInt8) {
+        var flags: CGEventFlags = []
+        if modifiers & 0x01 != 0 { flags.insert(.maskShift) }
+        if modifiers & 0x02 != 0 { flags.insert(.maskControl) }
+        if modifiers & 0x04 != 0 { flags.insert(.maskAlternate) }
+        if modifiers & 0x08 != 0 { flags.insert(.maskCommand) }
+
+        // Modifiers are pressed and released for real, not just carried as
+        // flags. Stateful UI needs the transition: the ⌘Tab switcher opens on
+        // Command+Tab and only closes when Command is let go, which a flags-only
+        // event never reports.
+        let held = Self.modifierKeyCodes.filter { modifiers & $0.bit != 0 }
+        for modifier in held {
+            postKeyEvent(modifier.code, keyDown: true, flags: flags)
+        }
+
+        postKeyEvent(CGKeyCode(code), keyDown: true, flags: flags)
+        postKeyEvent(CGKeyCode(code), keyDown: false, flags: flags)
+
+        for modifier in held.reversed() {
+            postKeyEvent(modifier.code, keyDown: false, flags: [])
+        }
+    }
+
+    /// Modifier bits, in the order a real keyboard presses them, with their
+    /// virtual key codes.
+    private static let modifierKeyCodes: [(bit: UInt8, code: CGKeyCode, flag: CGEventFlags)] = [
+        (0x01, 56, .maskShift),
+        (0x02, 59, .maskControl),
+        (0x04, 58, .maskAlternate),
+        (0x08, 55, .maskCommand),
+    ]
+
+    private func postKeyEvent(
+        _ keyCode: CGKeyCode,
+        keyDown: Bool,
+        flags: CGEventFlags
+    ) {
+        guard let event = CGEvent(keyboardEventSource: eventSource, virtualKey: keyCode, keyDown: keyDown) else {
+            return
+        }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
+    }
+
+
+    /// Unicode string injection is what makes Burmese possible: key codes only
+    /// describe the Mac's active layout, while these UTF-16 units go straight
+    /// into the focused text control.
+    private func injectUnicodeText(_ text: String) {
+        guard !text.isEmpty else { return }
+        var chunk = ""
+        var unitCount = 0
+
+        func flush() {
+            guard !chunk.isEmpty else { return }
+            postUnicodeChunk(chunk)
+            chunk = ""
+            unitCount = 0
+        }
+
+        for character in text {
+            let width = Array(String(character).utf16).count
+            if unitCount + width > 32 { flush() }
+            chunk.append(character)
+            unitCount += width
+        }
+        flush()
+    }
+
+    private func postUnicodeChunk(_ chunk: String) {
+        let units: [UniChar] = Array(chunk.utf16)
+        guard !units.isEmpty,
+              let event = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: true) else { return }
+        event.flags = []
+        units.withUnsafeBufferPointer { buffer in
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: buffer.baseAddress)
+        }
+        event.post(tap: .cghidEventTap)
+    }
 
     private func moveCursor(to point: CGPoint) {
         if let event = CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {

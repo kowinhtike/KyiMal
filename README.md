@@ -6,7 +6,7 @@
 
 <h1>Kyi Mal (ကြည့်မယ်)</h1>
 
-<p><em>Turn your Android tablet into a second display for macOS — USB-C or wireless over WiFi</em></p>
+<p><em>Turn your Android tablet into a second display for macOS — USB-C or wireless, <strong>with sound, and a keyboard that types into your Mac</strong></em></p>
 
 <p>
   <img src="https://img.shields.io/github/v/release/kowinhtike/KyiMal?style=for-the-badge&label=version&color=blue" alt="Version">
@@ -39,7 +39,31 @@
 
 It creates a true virtual display on macOS — drag windows onto the tablet like a regular monitor — and sends touch input back to the Mac. Hardware-accelerated H.265 streaming keeps the pipeline fast, and the whole project is open source under the MIT license.
 
+Sound plays through the tablet, and the tablet's own keyboard types straight into the Mac, so a screenless MacBook with a tablet on the stand is a complete machine — no HDMI dummy plug, no remote desktop, no second keyboard.
+
 > **Credit:** Kyi Mal is developed by **Ko Win Htike**. It is based on [Side Screen](https://github.com/tranvuongquocdat/SideScreen) by **Tran Vuong Quoc Dat**, which is MIT licensed. The original MIT notice is preserved in [LICENSE](LICENSE).
+
+<p align="right"><a href="#readme-top">↑ Back to top</a></p>
+
+---
+
+## Why Kyi Mal?
+
+Kyi Mal is a fork of Side Screen and keeps its engine — true virtual display, hardware H.265 streaming, touch input, QR pairing. On top of that it adds the parts that make a tablet usable as the **only** screen of a Mac: you hear the Mac, you type on the Mac, and you fix the Mac, all without reaching for it.
+
+| | Side Screen (upstream) | **Kyi Mal** |
+|---|:---:|:---:|
+| System audio on the tablet | — | **48 kHz stereo, three output modes** |
+| Type on the tablet into the Mac | — | **Any keyboard or IME, Burmese included** |
+| Control the Mac from the tablet | — | **Health page, full settings editor, one-tap rescue** |
+| Start a Mac that is not running the app | — | **“Wait for Mac server” wake helper** |
+| Display mode | Extend / Mirror + a separate main-display switch | **One 3-way picker** — beside Mac / as main / mirror |
+| Remembered display arrangement | Tablet origin only | **Every display, keyed by stable UUID** |
+| Waiting display before the tablet connects | — | **Parks beside a physical screen, never steals the menu bar** |
+| Picture aspect | Fills the screen | **Exact ratio, black letterbox instead of stretching** |
+| Floating keyboard button | — | **Draggable, position remembered per tablet** |
+
+Upstream is very good at getting pixels onto a tablet. Kyi Mal is aimed at the case where the tablet *is* the computer.
 
 <p align="right"><a href="#readme-top">↑ Back to top</a></p>
 
@@ -47,6 +71,8 @@ It creates a true virtual display on macOS — drag windows onto the tablet like
 
 ## Features
 
+- **System sound on the tablet** — the Mac's system audio is captured with ScreenCaptureKit and streamed as 48 kHz stereo, so the tablet is a real second display with sound. Pick **Tablet only** (Mac speakers muted while the tablet is connected), **Mac only** (no audio capture at all) or **Both**. Microphone audio is never captured.
+- **Type on the tablet, type on the Mac** — a floating keyboard button hands the tablet's own keyboard to whatever Mac text field has the cursor. Taps, autocorrect, paste and **Burmese composing** all work, because the text is injected as Unicode rather than key codes. The Mac replaces exactly the text it typed last time, so characters are never duplicated or left behind; apps that hide their text from Accessibility fall back to a safe mode.
 - **USB-C or wireless** — USB-C sets up `adb reverse` automatically; wireless pairs once with a QR code and auto-reconnects.
 - **True virtual display** — choose **Extend beside Mac**, **Extend as main**, or **Mirror a display** from one Display mode picker on the Mac or in the Android remote editor.
 - **Safe waiting display** — if the server starts before the tablet connects, the virtual display parks beside a physical screen instead of stealing the menu bar, Dock and new windows. The saved tablet-as-main layout applies only after a real client connects.
@@ -134,6 +160,27 @@ The saved layout includes every online display's position, keyed by its stable d
 
 The tablet shows the stream at its exact aspect ratio. If the chosen Mac resolution does not match the tablet panel, the unused space is left black instead of stretching the picture. For a full-screen picture with no bars, choose a Mac resolution with the same ratio as the tablet (for example `1920x1200` on a 16:10 tablet).
 
+### Sound
+
+Open Mac Settings → **General** → **Audio Control** → *Audio Output* and choose a mode:
+
+| Mode | What happens |
+|---|---|
+| **Tablet only** (default) | The Mac's system audio is streamed to the tablet and the Mac speakers are muted while an audio-capable tablet is connected. |
+| **Mac only** | Audio capture is not started at all — no conversion, no packets. Best for screen-only use. |
+| **Both** | Audio is streamed to the tablet and also plays on the Mac. |
+
+The Mac volume is restored on disconnect, stop or quit. Only the system mix is captured — never the microphone.
+
+### Typing from the tablet
+
+1. Connect the tablet, then tap the **keyboard button** that floats over the stream.
+2. Tap the Mac text field you want to type into — the tablet's own keyboard now sends everything to it: letters, numbers, emoji, autocorrect, paste and composed scripts such as Burmese.
+3. Tap the button again to stop. Drag the button anywhere you like; its position is remembered per tablet.
+4. Need modifiers? Tap the **⌘** chip beside the keyboard icon to open the key panel: `⇧ tab ⌃ ⌥ ⌘ esc`, a row of arrows `← ↑ ↓ →`, and one-tap `⌘C ⌘V ⌘Z ⌘A ⌘Tab`. A latched modifier applies to the next key (⇧← selects text, ⌥← jumps a word, ⌘← goes to the start of the line). The panel is hidden by default and hides again when you stop typing; drag it by any empty part of its background, or by a key, to move it.
+
+The Mac types with Unicode injection, so any script works even when the Mac's own keyboard layout is different. When the focused Mac app exposes its text through Accessibility, Kyi Mal selects exactly the text it typed last time and replaces it — nothing is duplicated. In apps that hide their text, it uses a backspace-based fallback instead. Control keys (Return, Tab, Esc, arrows, Backspace on an empty line) are forwarded as real key presses, and typing after an arrow inserts at the new cursor position instead of retyping the word.
+
 ### Screenless Mac rescue
 
 Once connected, open Android settings → **Mac**. The page shows the Mac's live health (permissions, server, USB bridge, stream, audio and last error). Tap **Apply rescue setup** to enable auto-start at login, USB startup, tablet-as-main, follow-tablet position, touch, tablet-only sound and the Sharp text preset in one command. The Mac restarts the stream once; after that, launching the app on the Mac is the only required action.
@@ -160,6 +207,8 @@ Resolution and orientation are controlled by the display-shape controls above th
 ## Troubleshooting
 
 - **Screen Recording permission** — grant it in System Settings → Privacy & Security → Screen Recording.
+- **Typing from the tablet does nothing** — grant **Accessibility** in System Settings → Privacy & Security → Accessibility. Kyi Mal injects keystrokes, which macOS blocks without it. Tap the field on the Mac first so it has the cursor.
+- **No sound on the tablet** — check Mac Settings → General → Audio Control is not **Mac only**, and raise the tablet's media volume. In **Tablet only** mode the Mac speakers are intentionally silent.
 - **Connection refused** — ensure `adb` is installed and USB debugging is enabled.
 - **High latency** — lower resolution or frame rate; use 5 GHz WiFi for wireless mode.
 - **Black tablet when an app is fullscreen** — enable **Displays have separate Spaces** in Mission Control settings, then log out and back in.

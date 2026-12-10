@@ -157,6 +157,181 @@
             android:tint="#FFFFFF" />
     </androidx.cardview.widget.CardView>
 
+    
+
+    <!-- Floating keyboard button: opens the tablet IME for typing into the Mac.
+         The ⌘ chip beside the keyboard icon shows and hides the modifier row,
+         so the stream stays clear until it is needed. -->
+    <com.sidescreen.app.DraggableCardView
+        android:id="@+id/keyboardButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_margin="16dp"
+        android:elevation="8dp"
+        app:cardCornerRadius="24dp"
+        app:cardBackgroundColor="#CC000000"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="8dp">
+
+            <ImageView
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="8dp"
+                android:src="@drawable/ic_keyboard"
+                android:tint="#FFFFFF" />
+
+            <TextView
+                android:id="@+id/modifierToggle"
+                android:layout_width="40dp"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_key_chip"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="⌘"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+        </LinearLayout>
+    </com.sidescreen.app.DraggableCardView>
+
+
+    <!-- Modifier row: Command/Option/Control/Shift plus quick shortcuts.
+         Only useful while the tablet keyboard is typing into the Mac. -->
+    <com.sidescreen.app.DraggableCardView
+        android:id="@+id/modifierRow"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginBottom="16dp"
+        android:elevation="8dp"
+        android:visibility="gone"
+        app:cardCornerRadius="12dp"
+        app:cardBackgroundColor="#CC000000"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="6dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/modifierShift"
+                    style="@style/ModifierChip"
+                    android:text="⇧" />
+
+                <TextView
+                    android:id="@+id/modifierTab"
+                    style="@style/ModifierChip"
+                    android:text="tab"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/modifierControl"
+                    style="@style/ModifierChip"
+                    android:text="⌃" />
+
+                <TextView
+                    android:id="@+id/modifierOption"
+                    style="@style/ModifierChip"
+                    android:text="⌥" />
+
+                <TextView
+                    android:id="@+id/modifierCommand"
+                    style="@style/ModifierChip"
+                    android:text="⌘" />
+
+                <TextView
+                    android:id="@+id/modifierEscape"
+                    style="@style/ModifierChip"
+                    android:text="esc"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/modifierLeft"
+                    style="@style/ModifierChip"
+                    android:text="←" />
+
+                <TextView
+                    android:id="@+id/modifierUp"
+                    style="@style/ModifierChip"
+                    android:text="↑" />
+
+                <TextView
+                    android:id="@+id/modifierDown"
+                    style="@style/ModifierChip"
+                    android:text="↓" />
+
+                <TextView
+                    android:id="@+id/modifierRight"
+                    style="@style/ModifierChip"
+                    android:text="→" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/shortcutCopy"
+                    style="@style/ModifierChip"
+                    android:layout_width="52dp"
+                    android:text="⌘C"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/shortcutPaste"
+                    style="@style/ModifierChip"
+                    android:layout_width="52dp"
+                    android:text="⌘V"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/shortcutUndo"
+                    style="@style/ModifierChip"
+                    android:layout_width="52dp"
+                    android:text="⌘Z"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/shortcutAll"
+                    style="@style/ModifierChip"
+                    android:layout_width="52dp"
+                    android:text="⌘A"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/shortcutSwitchApp"
+                    style="@style/ModifierChip"
+                    android:layout_width="52dp"
+                    android:text="⌘Tab"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.sidescreen.app.DraggableCardView>
+
     <!-- Modern Connection Panel -->
     <androidx.cardview.widget.CardView
         android:id="@+id/settingsPanel"
@@ -869,5 +1044,19 @@
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:visibility="gone" />
+
+    <!-- IME target for typing into the focused Mac text field -->
+    <com.sidescreen.app.KeyboardEditText
+        android:id="@+id/keyboardInput"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:alpha="0"
+        android:background="@null"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
+        android:importantForAutofill="no"
+        android:imeOptions="actionDone|flagNoFullscreen|flagNoExtractUi"
+        android:inputType="text"
+        android:singleLine="true" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

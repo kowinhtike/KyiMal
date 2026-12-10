@@ -32,6 +32,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintSet
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.slider.Slider
@@ -97,6 +98,9 @@ class MainActivity : AppCompatActivity() {
     // Input prediction for low-latency gaming
     private val inputPredictor = InputPredictor()
 
+    /** Tablet IME → focused Mac text field bridge. */
+    private lateinit var keyboardBridge: KeyboardInputBridge
+
     // Checklist status handler
     private val checklistHandler = Handler(Looper.getMainLooper())
     private var checklistRunnable: Runnable? = null
@@ -147,6 +151,7 @@ class MainActivity : AppCompatActivity() {
 
         setupSurface()
         setupUI()
+        setupKeyboardInput()
         setupDraggableOverlay()
         setupSettingsButton()
         restoreOverlayPosition()
@@ -862,6 +867,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateOverlayOpacity(opacity: Float) {
         binding.statusBar.alpha = opacity
+        if (::keyboardBridge.isInitialized) updateKeyboardButtonState()
     }
 
     private fun updateOverlayVisibility(show: Boolean) {
@@ -1124,6 +1130,12 @@ class MainActivity : AppCompatActivity() {
             this,
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (::keyboardBridge.isInitialized && keyboardBridge.isTyping) {
+                        keyboardBridge.stop()
+                        updateKeyboardButtonState()
+                        updateStatus("Connected - Streaming active")
+                        return
+                    }
                     if (isStreamingUi && prefs.hideSettingsButton &&
                         binding.settingsButton.visibility != View.VISIBLE
                     ) {
@@ -1461,6 +1473,167 @@ class MainActivity : AppCompatActivity() {
     /**
      * Wire up all StreamClient callbacks. Used by both USB connect() and wireless connectWireless().
      */
+    private fun setupKeyboardInput() {
+        keyboardBridge =
+            KeyboardInputBridge(
+                binding.keyboardInput,
+                sendText = { deleteBefore, text -> streamClient?.sendKeyboardText(deleteBefore, text) },
+                sendKey = { code, modifiers -> streamClient?.sendKeyboardKey(code, modifiers) },
+            )
+        keyboardBridge.onModifierStateChanged = { modifiers -> updateModifierRowState(modifiers) }
+
+        binding.keyboardButton.onTap = {
+            if (keyboardBridge.isTyping) {
+                keyboardBridge.stop()
+                updateStatus("Connected - Streaming active")
+            } else {
+                keyboardBridge.start()
+                updateStatus("Typing to Mac — tap the keyboard icon again to stop")
+            }
+            updateKeyboardButtonState()
+        }
+        binding.keyboardButton.onDrop = { x, y ->
+            prefs.keyboardButtonX = x
+            prefs.keyboardButtonY = y
+        }
+
+        // The modifier keys are hidden until asked for: the ⌘ chip beside the
+        // keyboard icon opens and closes the row, so the stream stays clear.
+        binding.modifierToggle.setOnClickListener {
+            setModifierRowVisible(!isModifierRowVisible())
+        }
+        binding.modifierRow.onDrop = { x, y ->
+            prefs.modifierRowX = x
+            prefs.modifierRowY = y
+        }
+
+        binding.modifierControl.setOnClickListener {
+            keyboardBridge.toggleModifier(MacKeycodes.MODIFIER_CONTROL)
+        }
+        binding.modifierOption.setOnClickListener {
+            keyboardBridge.toggleModifier(MacKeycodes.MODIFIER_OPTION)
+        }
+        binding.modifierShift.setOnClickListener {
+            keyboardBridge.toggleModifier(MacKeycodes.MODIFIER_SHIFT)
+        }
+        binding.modifierCommand.setOnClickListener {
+            keyboardBridge.toggleModifier(MacKeycodes.MODIFIER_COMMAND)
+        }
+        // Esc and Tab pick up whatever modifier is latched, so ⌘ then Tab is ⌘Tab.
+        binding.modifierEscape.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_ESCAPE)
+        }
+        binding.modifierTab.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_TAB)
+        }
+        // Arrows carry any latched modifier too: ⇧← selects text, ⌥← jumps a
+        // word, ⌘← goes to line start.
+        binding.modifierLeft.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_LEFT)
+        }
+        binding.modifierUp.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_UP)
+        }
+        binding.modifierDown.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_DOWN)
+        }
+        binding.modifierRight.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_RIGHT)
+        }
+        binding.shortcutCopy.setOnClickListener {
+            keyboardBridge.sendShortcut(8, MacKeycodes.MODIFIER_COMMAND)
+        }
+        binding.shortcutPaste.setOnClickListener {
+            keyboardBridge.sendShortcut(9, MacKeycodes.MODIFIER_COMMAND)
+        }
+        binding.shortcutUndo.setOnClickListener {
+            keyboardBridge.sendShortcut(6, MacKeycodes.MODIFIER_COMMAND)
+        }
+        binding.shortcutAll.setOnClickListener {
+            keyboardBridge.sendShortcut(0, MacKeycodes.MODIFIER_COMMAND)
+        }
+        binding.shortcutSwitchApp.setOnClickListener {
+            keyboardBridge.sendShortcut(MacKeycodes.KEY_TAB, MacKeycodes.MODIFIER_COMMAND)
+        }
+
+        updateKeyboardButtonState()
+        updateModifierRowState(0)
+    }
+
+    private fun isModifierRowVisible(): Boolean = binding.modifierRow.visibility == View.VISIBLE
+
+    private fun setModifierRowVisible(visible: Boolean) {
+        if (!keyboardBridge.isTyping) {
+            binding.modifierRow.visibility = View.GONE
+            highlightModifier(binding.modifierToggle, false)
+            return
+        }
+        highlightModifier(binding.modifierToggle, visible)
+        if (visible) {
+            binding.modifierRow.visibility = View.VISIBLE
+            restoreModifierRowPosition()
+            updateModifierRowState(keyboardBridge.modifiers)
+        } else {
+            binding.modifierRow.visibility = View.GONE
+        }
+    }
+
+    /** Highlight whichever modifiers are currently latched. */
+    private fun updateModifierRowState(modifiers: Int) {
+        highlightModifier(binding.modifierControl, modifiers and MacKeycodes.MODIFIER_CONTROL != 0)
+        highlightModifier(binding.modifierOption, modifiers and MacKeycodes.MODIFIER_OPTION != 0)
+        highlightModifier(binding.modifierShift, modifiers and MacKeycodes.MODIFIER_SHIFT != 0)
+        highlightModifier(binding.modifierCommand, modifiers and MacKeycodes.MODIFIER_COMMAND != 0)
+    }
+
+    private fun highlightModifier(
+        view: TextView,
+        latched: Boolean,
+    ) {
+        view.setBackgroundResource(if (latched) R.drawable.bg_key_chip_on else R.drawable.bg_key_chip)
+    }
+
+    private fun updateKeyboardButtonState() {
+        val typing = keyboardBridge.isTyping
+        binding.keyboardButton.alpha = if (typing) 1f else prefs.overlayOpacity
+        binding.modifierToggle.visibility = if (typing) View.VISIBLE else View.GONE
+        if (!typing) binding.modifierRow.visibility = View.GONE
+    }
+
+    /** Re-apply a saved overlay position, clamped to the room available now. */
+    private fun restoreOverlayPosition(
+        view: View,
+        savedX: Float,
+        savedY: Float,
+    ) {
+        if (savedX < 0f || savedY < 0f) return
+        view.doOnLayout { v ->
+            val parent = v.parent as? View ?: return@doOnLayout
+            v.x = OverlayBounds.clamp(savedX, parent.width, v.width)
+            v.y = OverlayBounds.clamp(savedY, parent.height, v.height)
+        }
+    }
+
+    private fun restoreKeyboardButtonPosition() {
+        restoreOverlayPosition(binding.keyboardButton, prefs.keyboardButtonX, prefs.keyboardButtonY)
+    }
+
+    private fun restoreModifierRowPosition() {
+        restoreOverlayPosition(binding.modifierRow, prefs.modifierRowX, prefs.modifierRowY)
+    }
+
+
+    /** Called from both connection callbacks and manual disconnect. */
+    private fun syncKeyboardUi(connected: Boolean) {
+        if (!connected) keyboardBridge.stop()
+        binding.keyboardButton.visibility = if (connected) View.VISIBLE else View.GONE
+        if (connected) {
+            restoreKeyboardButtonPosition()
+        }
+        if (!connected) binding.modifierRow.visibility = View.GONE
+        updateKeyboardButtonState()
+    }
+
     private fun setupStreamClientCallbacks() {
         streamClient?.onFrameReceived = { frameData, frameSize, timestamp, isKeyframe ->
             val dec = videoDecoder
@@ -1484,6 +1657,7 @@ class MainActivity : AppCompatActivity() {
         streamClient?.onConnectionStatus = { connected ->
             runOnUiThread {
                 isConnected = connected
+                syncKeyboardUi(connected)
                 reviewPrompter.onConnectionChanged(connected)
                 if (connected) {
                     lastAutoFailureToastMs = 0L
@@ -1799,6 +1973,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         // Update connection state flag
                         isConnected = connected
+                        syncKeyboardUi(connected)
                         reviewPrompter.onConnectionChanged(connected)
 
                         if (connected) {
@@ -1937,6 +2112,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun disconnect() {
         stopPingTimer()
+        syncKeyboardUi(false)
         stopAudioPlayback()
         orientationReportJob?.cancel()
         streamClient?.disconnect()
@@ -2108,6 +2284,12 @@ class MainActivity : AppCompatActivity() {
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // The stream re-letterboxes on rotation; keep the floating keyboard
+        // button inside the new bounds instead of letting it sit off-screen.
+        if (::keyboardBridge.isInitialized) {
+            restoreKeyboardButtonPosition()
+            restoreModifierRowPosition()
+        }
         if (hostDynamicOrientation && isConnected) {
             reportCurrentOrientation(delayMs = 800)
         }

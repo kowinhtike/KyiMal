@@ -23,4 +23,16 @@ class OverlayBoundsTest {
     fun parentNotLaidOutYetPinsToOrigin() {
         assertEquals(0f, OverlayBounds.clamp(10f, parentSize = 0, viewSize = 300), 0f)
     }
+
+    @Test
+    fun keyboardButtonSavedInLandscapeStaysVisibleAfterRotation() {
+        // Dragged to the far right of a 1920x1200 landscape stream, then the
+        // tablet rotates: the same saved x would be off-screen in portrait.
+        val savedX = 1800f
+        val savedY = 1000f
+        assertEquals(820f, OverlayBounds.clamp(savedX, parentSize = 1200, viewSize = 380), 0f)
+        assertEquals(320f, OverlayBounds.clamp(savedY, parentSize = 700, viewSize = 380), 0f)
+        // Nothing changes when it still fits.
+        assertEquals(1400f, OverlayBounds.clamp(1400f, parentSize = 1920, viewSize = 380), 0f)
+    }
 }
